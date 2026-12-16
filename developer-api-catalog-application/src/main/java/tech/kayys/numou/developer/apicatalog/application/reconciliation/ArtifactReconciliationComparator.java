@@ -37,8 +37,13 @@ public final class ArtifactReconciliationComparator {
             if (!inventoryRefs.add(entry.artifactReference())) {
                 throw new IllegalArgumentException("Duplicate storage artifact reference in page");
             }
-            if (!registered.contains(entry.artifactReference()) && !registryRefs.contains(entry.artifactReference())) {
-                // Membership is supplied by a tenant-scoped indexed lookup for this inventory page.
+        }
+        if (!inventoryRefs.containsAll(registered)) {
+            throw new IllegalArgumentException("Registry membership result contains references outside the storage inventory page");
+        }
+        for (Map.Entry<String, StorageArtifactEntry> head : heads.entrySet()) {
+            if (!registryRefs.contains(head.getKey()) || !head.getKey().equals(head.getValue().artifactReference())) {
+                throw new IllegalArgumentException("Storage HEAD results must match references from the registry page");
             }
         }
 
@@ -56,7 +61,7 @@ public final class ArtifactReconciliationComparator {
             }
         }
         for (StorageArtifactEntry observed : inventory) {
-            if (!registered.contains(observed.artifactReference()) && !registryRefs.contains(observed.artifactReference())) {
+            if (!registered.contains(observed.artifactReference())) {
                 findings.add(finding(tenantId, observed));
             }
         }
