@@ -4,13 +4,13 @@ import java.util.Locale;
 import java.util.Objects;
 import java.util.UUID;
 
-/** One bounded registry artifact projection; contains no provider credentials or storage SDK types. */
+/** One bounded registry artifact projection; nullable content length means the registry has no recorded value. */
 public record RegistryArtifactEntry(
         UUID productId,
         String apiVersion,
         String artifactReference,
         String sha256,
-        long contentLength) {
+        Long contentLength) {
     public RegistryArtifactEntry {
         Objects.requireNonNull(productId, "productId");
         apiVersion = required(apiVersion, "apiVersion", 80);
@@ -19,7 +19,9 @@ public record RegistryArtifactEntry(
         if (!sha256.matches("[a-f0-9]{64}")) {
             throw new IllegalArgumentException("sha256 must be a 64-character hexadecimal digest");
         }
-        if (contentLength < 0) throw new IllegalArgumentException("contentLength must be non-negative");
+        if (contentLength != null && contentLength < 0) {
+            throw new IllegalArgumentException("contentLength must be non-negative when present");
+        }
     }
 
     private static String required(String value, String field) {
