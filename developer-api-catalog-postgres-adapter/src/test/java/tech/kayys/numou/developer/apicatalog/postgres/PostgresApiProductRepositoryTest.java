@@ -30,7 +30,7 @@ class PostgresApiProductRepositoryTest {
  @Container static final PostgreSQLContainer<?> POSTGRES=new PostgreSQLContainer<>("postgres:16-alpine")
   .withDatabaseName("api_catalog").withUsername("migration_owner").withPassword("migration_owner");
  static PGSimpleDataSource owner;static DataSource runtime;
- PostgresApiProductRepository repository;ApiCatalogJdbcTransactionManager transactions;
+ PostgresApiProductRepository repository;ApiCatalogJdbcTransactionManager transactions;PostgresApiArtifactRegistryInventory registryInventory;
  static final Instant NOW=Instant.parse("2026-11-04T10:00:00Z");
 
  @BeforeAll static void migrate()throws Exception{
@@ -48,7 +48,7 @@ class PostgresApiProductRepositoryTest {
   }
   runtime=new RoleDataSource(owner);
  }
- @BeforeEach void setup(){transactions=new ApiCatalogJdbcTransactionManager(runtime);repository=new PostgresApiProductRepository(transactions);}
+ @BeforeEach void setup(){transactions=new ApiCatalogJdbcTransactionManager(runtime);repository=new PostgresApiProductRepository(transactions);registryInventory=new PostgresApiArtifactRegistryInventory(transactions);}
 
  @Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
   TenantId tenant=TenantId.generate();
@@ -402,6 +402,54 @@ class PostgresApiProductRepositoryTest {
   }catch(SQLException failure){throw new IllegalStateException(failure);}
   assertThat(cleanup.claimDue(tenant,"cleanup-worker:retry-token-2",cleanupNow.plusSeconds(10),
     cleanupNow.plusSeconds(100),1,1).await().indefinitely()).isEmpty();
+ }
+
+
+ @Test void registryInventoryUsesTenantScopedKeysetPaginationAndMembership(){
+  TenantId tenant=TenantId.generate(),otherTenant=TenantId.generate();
+  String refA="rustfs://api-specs/catalog/a.openapi";
+  String refB="rustfs://api-specs/catalog/b.openapi";
+  String refC="rustfs://api-specs/catalog/c.openapi";
+  String otherRef="rustfs://api-specs/catalog/other.openapi";
+  saveArtifact(tenant,"registry-a",refA,"1".repeat(64));
+  saveArtifact(tenant,"registry-b",refB,"2".repeat(64));
+  saveArtifact(tenant,"registry-c",refC,"3".repeat(64));
+  saveArtifact(otherTenant,"registry-other",otherRef,"4".repeat(64));
+
+  var first=registryInventory.inventory(tenant,2,null).await().indefinitely();
+  assertThat(first.artifacts()).extracting(tech.kayys.numou.developer.apicatalog.application.reconciliation.RegistryArtifactEntry::artifactReference)
+    .containsExactly(refA,refB);
+  assertThat(first.artifacts().getFirst().contentLength()).isNull();
+  assertThat(first.continuationCursor()).isNotBlank();
+
+  var second=registryInventory.inventory(tenant,2,first.continuationCursor()).await().indefinitely();
+  assertThat(second.artifacts()).extracting(tech.kayys.numou.developer.apicatalog.application.reconciliation.RegistryArtifactEntry::artifactReference)
+    .containsExactly(refC);
+  assertThat(second.continuationCursor()).isNull();
+
+  var membership=registryInventory.findRegisteredReferences(tenant,List.of(refA,refB,refC,otherRef))
+    .await().indefinitely();
+  assertThat(membership).containsExactlyInAnyOrder(refA,refB,refC);
+  assertThat(registryInventory.findRegisteredReferences(otherTenant,List.of(refA,otherRef))
+    .await().indefinitely()).containsExactly(otherRef);
+ }
+
+ @Test void registryInventoryRejectsInvalidCursorAndOversizedMembership(){
+  TenantId tenant=TenantId.generate();
+  assertThatThrownBy(()->registryInventory.inventory(tenant,10,"not a cursor").await().indefinitely())
+    .isInstanceOf(IllegalArgumentException.class);
+  List<String> tooMany=java.util.stream.IntStream.range(0,1001).mapToObj(i->"ref-"+i).toList();
+  assertThatThrownBy(()->registryInventory.findRegisteredReferences(tenant,tooMany).await().indefinitely())
+    .isInstanceOf(IllegalArgumentException.class);
+ }
+
+ private void saveArtifact(TenantId tenant,String slug,String reference,String digest){
+  ApiProduct product=product(tenant,slug);
+  repository.save(tenant,product,0).await().indefinitely();
+  var aggregate=repository.findById(tenant,product.id()).await().indefinitely().orElseThrow();
+  aggregate.addVersion(ApiVersion.draft("1.0.0",new ApiSpecification("3.1",reference,digest),
+    Set.of(new ApiScope("catalog.read","Read catalog"))),NOW.plusSeconds(1));
+  repository.save(tenant,aggregate,1).await().indefinitely();
  }
 
  private void markArtifactAbandoned(TenantId tenant,UUID productId,String version,Instant retentionUntil){
