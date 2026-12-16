@@ -1,6 +1,6 @@
 # M5l-a — Reconciliation Ledger Persistence
 
-**Status:** Persistence foundation implemented; orchestration remains a follow-up slice.
+**Status:** M5l-a persistence foundation and M5l-b bounded comparison core implemented; repositories, provider adapters and orchestration remain follow-up slices.
 
 This migration introduces the durable storage needed by the read-only API artifact reconciliation workflow.
 
@@ -22,11 +22,21 @@ This migration introduces the durable storage needed by the read-only API artifa
 
 ## Follow-up implementation slices
 
-1. Add application ports and value types for bounded registry pages, storage inventory, run progress and finding observations.
-2. Implement PostgreSQL run/finding repositories with optimistic revision checks, stable finding keys and append-only observations.
-3. Implement the Document Storage inventory adapter using `DocumentStorage.inventory(StorageInventoryRequest)` and `head(StorageKey)`.
-4. Add bounded, resumable registry-to-storage and storage-to-registry page processors.
+1. Implement PostgreSQL run/finding repositories with optimistic revision checks, stable finding keys and append-only observations.
+2. Implement the Document Storage adapter using `DocumentStorage.inventory(StorageInventoryRequest)` and `head(StorageKey)`; map provider-neutral metadata into the application projection types.
+3. Add tenant-scoped registry membership lookups and run orchestration around the bounded comparison core.
+4. Persist each page's findings and append-only observations atomically with run progress/cursor advancement.
 5. Add authenticated REST queries and attributable finding-resolution commands.
 6. Extend Testcontainers coverage for cursor resume, idempotent observations, partial scans, concurrent starts, RLS and operator resolution.
+
+## M5l-b — Bounded comparison core
+
+`developer-api-catalog-application` now contains provider-neutral registry/storage projections, a discrepancy projection and `ArtifactReconciliationComparator`.
+
+- Enforces a maximum of 1,000 entries per input page and rejects duplicate references rather than silently overwriting them.
+- Compares a registry page with per-reference storage `HEAD` results, and a storage inventory page with a tenant-scoped registry-membership result. It deliberately does **not** assume independently paginated registry and storage cursors are aligned; doing so would create false missing/unregistered findings.
+- Emits `OBJECT_MISSING`, `DIGEST_MISMATCH`, `METADATA_MISMATCH` and `UNREGISTERED_OBJECT`; matching objects do not create noisy `VERIFIED` findings.
+- Generates a stable SHA-256 finding identity from the tenant and artifact reference, so a discrepancy changing type updates one logical finding rather than creating a second identity.
+- Does not mutate lifecycle state, storage objects, or provider metadata.
 
 The current schema is a persistence foundation, not a claim that end-to-end reconciliation is already operational.
