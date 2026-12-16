@@ -56,7 +56,7 @@ public final class ArtifactReconciliationComparator {
                 throw new IllegalArgumentException("Storage HEAD result reference does not match requested registry artifact");
             } else if (observed.sha256() != null && !expected.sha256().equals(observed.sha256())) {
                 findings.add(finding(tenantId, ArtifactReconciliationFinding.FindingType.DIGEST_MISMATCH, expected, observed));
-            } else if (expected.contentLength() != observed.contentLength()) {
+            } else if (expected.contentLength() != null && expected.contentLength() != observed.contentLength()) {
                 findings.add(finding(tenantId, ArtifactReconciliationFinding.FindingType.METADATA_MISMATCH, expected, observed));
             }
         }
