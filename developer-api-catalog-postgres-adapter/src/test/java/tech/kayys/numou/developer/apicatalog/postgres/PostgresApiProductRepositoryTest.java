@@ -42,7 +42,7 @@ class PostgresApiProductRepositoryTest {
    s.execute("GRANT USAGE ON SCHEMA public TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_products,developer_api_versions,developer_api_scopes,developer_api_artifacts TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_runs,developer_api_artifact_reconciliation_findings TO api_catalog_runtime");
-   s.execute("GRANT SELECT,INSERT ON developer_api_artifact_reconciliation_observations TO api_catalog_runtime");
+   s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_observations TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON developer_api_artifact_cleanup_audit TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT ON platform_outbox TO api_catalog_runtime");
   }
