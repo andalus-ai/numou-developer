@@ -43,7 +43,9 @@ public final class DocumentStorageApiArtifactInventory implements ApiArtifactSto
             try {
                 var page = storage.inventory(new StorageInventoryRequest(
                         tenant.value().toString(), PREFIX, pageSize, continuationCursor));
-                if (page.objects().size() > pageSize) {\n                    throw new IllegalStateException("Storage provider exceeded the requested inventory page size");\n                }\n                List<StorageArtifactEntry> entries = page.objects().stream().map(metadata -> {
+                if (page.objects().size() > pageSize) {
+                    throw new IllegalStateException("Storage provider exceeded the requested inventory page size");
+                }\n                List<StorageArtifactEntry> entries = page.objects().stream().map(metadata -> {
                     if (!tenant.value().toString().equals(metadata.key().tenantId())
                             || !metadata.key().objectId().startsWith(PREFIX)) {
                         throw new IllegalStateException("Storage provider returned an object outside the requested tenant namespace");
