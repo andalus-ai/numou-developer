@@ -6,7 +6,9 @@
     <groupId>tech.kayys.numou</groupId>
     <artifactId>numou-framework</artifactId>
     <version>0.1.0-SNAPSHOT</version>
-    <relativePath>../core/framework/pom.xml</relativePath>
+    <!-- The extracted repositories are checked out as siblings; numou/core is the
+         canonical framework reactor (Java 21 / Quarkus 4.0.2). -->
+    <relativePath>../numu/core/pom.xml</relativePath>
   </parent>
   <artifactId>numou-developer-platform</artifactId>
   <packaging>pom</packaging>
