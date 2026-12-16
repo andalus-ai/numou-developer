@@ -15,6 +15,8 @@
 - Treat provider inventory as eventually consistent and not a transactional snapshot. A single missing or unregistered observation is not proof of abandonment.
 - Only a positive empty result from storage HEAD confirms absence. Provider errors, timeouts, permission failures and malformed metadata must remain failures/partial-scan evidence, never missing-object findings.
 - Keep registry and storage pagination independent; never assume their cursors align.
+- Registry keyset pagination is deterministic but not a multi-page snapshot. Concurrent registry changes must be surfaced as scan limitations rather than assumed stable.
+- Registry artifact content length is optional. Never invent an expected length or report a mismatch when the registry has no recorded value.
 - Persist bounded metadata only; never persist object bytes, signed URLs, credentials, raw provider responses, or tenant IDs in metric labels.
 - Do not enable automatic retry after an ambiguous page commit until durable page/observation idempotency exists.
 
@@ -27,5 +29,6 @@
 - M5l-a: tenant-isolated run/finding/observation schema.
 - M5l-b: bounded provider-neutral comparison core.
 - M5l-c: atomic PostgreSQL page ledger.
-- M5l-d: shared Document Storage inventory/HEAD adapter only.
-- Next: tenant-scoped registry page/membership query, then orchestration, durable idempotency, authenticated read/query and attributable operator actions.
+- M5l-d: shared Document Storage inventory/HEAD adapter.
+- M5l-e: tenant-scoped registry keyset inventory and membership query.
+- Next: durable source-specific cursors and page idempotency, orchestration, partial-scan handling, authenticated read/query and attributable operator actions.
