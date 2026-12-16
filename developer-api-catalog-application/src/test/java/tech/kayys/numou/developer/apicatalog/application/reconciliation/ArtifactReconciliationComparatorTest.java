@@ -1,11 +1,11 @@
 package tech.kayys.numou.developer.apicatalog.application.reconciliation;
 
 import org.junit.jupiter.api.Test;
-
 import java.time.Instant;
 import java.util.List;
+import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
-
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
@@ -17,23 +17,16 @@ class ArtifactReconciliationComparatorTest {
     private final ArtifactReconciliationComparator comparator = new ArtifactReconciliationComparator();
 
     @Test
-    void reportsMissingDigestMetadataAndUnregisteredObjects() {
-        var registry = List.of(
-                registry("missing", DIGEST_A, 10),
-                registry("digest", DIGEST_A, 10),
-                registry("length", DIGEST_A, 10),
-                registry("same", DIGEST_A, 10));
-        var storage = List.of(
-                storage("digest", DIGEST_B, 10),
-                storage("length", DIGEST_A, 11),
-                storage("same", DIGEST_A, 10),
-                storage("orphan", DIGEST_B, 5));
-
-        var findings = comparator.compare(TENANT, registry, storage);
-
+    void reportsMissingDigestMetadataAndUnregisteredObjectsAcrossIndependentPages() {
+        var registry = List.of(registry("missing", DIGEST_A, 10), registry("digest", DIGEST_A, 10),
+                registry("length", DIGEST_A, 10), registry("same", DIGEST_A, 10));
+        var heads = Map.of("digest", storage("digest", DIGEST_B, 10),
+                "length", storage("length", DIGEST_A, 11), "same", storage("same", DIGEST_A, 10));
+        var inventory = List.of(storage("digest", DIGEST_B, 10), storage("length", DIGEST_A, 11),
+                storage("same", DIGEST_A, 10), storage("orphan", DIGEST_B, 5));
+        var findings = comparator.compare(TENANT, registry, heads, inventory, Set.of("digest", "length", "same"));
         assertThat(findings).extracting(ArtifactReconciliationFinding::findingType)
-                .containsExactlyInAnyOrder(
-                        ArtifactReconciliationFinding.FindingType.OBJECT_MISSING,
+                .containsExactlyInAnyOrder(ArtifactReconciliationFinding.FindingType.OBJECT_MISSING,
                         ArtifactReconciliationFinding.FindingType.DIGEST_MISMATCH,
                         ArtifactReconciliationFinding.FindingType.METADATA_MISMATCH,
                         ArtifactReconciliationFinding.FindingType.UNREGISTERED_OBJECT);
@@ -42,55 +35,54 @@ class ArtifactReconciliationComparatorTest {
     }
 
     @Test
-    void findingKeysAreStableForSameTenantAndReferenceButIsolatedAcrossTenants() {
-        var first = comparator.compare(TENANT, List.of(registry("missing", DIGEST_A, 10)), List.of()).getFirst();
-        var repeated = comparator.compare(TENANT, List.of(registry("missing", DIGEST_A, 10)), List.of()).getFirst();
-        var otherTenant = comparator.compare(UUID.randomUUID(),
-                List.of(registry("missing", DIGEST_A, 10)), List.of()).getFirst();
-
-        assertThat(first.findingKey()).isEqualTo(repeated.findingKey());
-        assertThat(first.findingKey()).isNotEqualTo(otherTenant.findingKey());
-        assertThat(first.findingKey()).hasSize(64);
+    void findingKeysAreStableAcrossTypeTransitionsAndIsolatedAcrossTenants() {
+        var missing = comparator.compare(TENANT, List.of(registry("artifact", DIGEST_A, 10)),
+                Map.of(), List.of(), Set.of()).getFirst();
+        var mismatch = comparator.compare(TENANT, List.of(registry("artifact", DIGEST_A, 10)),
+                Map.of("artifact", storage("artifact", DIGEST_B, 10)), List.of(), Set.of()).getFirst();
+        var otherTenant = comparator.compare(UUID.randomUUID(), List.of(registry("artifact", DIGEST_A, 10)),
+                Map.of(), List.of(), Set.of()).getFirst();
+        assertThat(missing.findingKey()).isEqualTo(mismatch.findingKey());
+        assertThat(missing.findingKey()).isNotEqualTo(otherTenant.findingKey());
+        assertThat(missing.findingKey()).hasSize(64);
     }
 
     @Test
     void doesNotReportVerifiedObjectsOrTreatMissingDigestAsMismatch() {
-        var findings = comparator.compare(TENANT,
-                List.of(registry("same", DIGEST_A, 10)),
-                List.of(storage("same", null, 10)));
-
+        var findings = comparator.compare(TENANT, List.of(registry("same", DIGEST_A, 10)),
+                Map.of("same", storage("same", null, 10)), List.of(storage("same", null, 10)), Set.of("same"));
         assertThat(findings).isEmpty();
     }
 
     @Test
-    void rejectsDuplicateReferencesInsteadOfSilentlyOverwriting() {
+    void rejectsDuplicateReferencesAndOutOfPageLookupResults() {
         assertThatThrownBy(() -> comparator.compare(TENANT,
                 List.of(registry("duplicate", DIGEST_A, 10), registry("duplicate", DIGEST_B, 10)),
-                List.of()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Duplicate registry");
-
-        assertThatThrownBy(() -> comparator.compare(TENANT, List.of(),
-                List.of(storage("duplicate", DIGEST_A, 10), storage("duplicate", DIGEST_B, 10))))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("Duplicate storage");
+                Map.of(), List.of(), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Duplicate registry");
+        assertThatThrownBy(() -> comparator.compare(TENANT, List.of(), Map.of(),
+                List.of(storage("duplicate", DIGEST_A, 10), storage("duplicate", DIGEST_B, 10)),
+                Set.of("duplicate")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("Duplicate storage");
+        assertThatThrownBy(() -> comparator.compare(TENANT, List.of(registry("registered", DIGEST_A, 10)),
+                Map.of("not-in-page", storage("not-in-page", DIGEST_A, 10)), List.of(), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("HEAD results");
     }
 
     @Test
-    void enforcesBoundedPages() {
+    void enforcesBoundedPagesAndMembershipLookups() {
         var oversized = java.util.stream.IntStream.range(0, ArtifactReconciliationComparator.MAX_PAGE_SIZE + 1)
-                .mapToObj(i -> registry("artifact-" + i, DIGEST_A, i))
-                .toList();
-
-        assertThatThrownBy(() -> comparator.compare(TENANT, oversized, List.of()))
-                .isInstanceOf(IllegalArgumentException.class)
-                .hasMessageContaining("maximum page size");
+                .mapToObj(i -> registry("artifact-" + i, DIGEST_A, i)).toList();
+        assertThatThrownBy(() -> comparator.compare(TENANT, oversized, Map.of(), List.of(), Set.of()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("maximum page size");
+        assertThatThrownBy(() -> comparator.compare(TENANT, List.of(), Map.of(),
+                List.of(storage("page-item", DIGEST_A, 1)), Set.of("not-in-page")))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("outside the storage inventory page");
     }
 
     private static RegistryArtifactEntry registry(String reference, String digest, long length) {
         return new RegistryArtifactEntry(PRODUCT, "v1", reference, digest, length);
     }
-
     private static StorageArtifactEntry storage(String reference, String digest, long length) {
         return new StorageArtifactEntry(reference, digest, length, "application/yaml", Instant.EPOCH);
     }
