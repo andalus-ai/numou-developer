@@ -19,6 +19,7 @@ CREATE TABLE developer_api_artifact_reconciliation_runs (
     started_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     completed_at TIMESTAMPTZ,
     updated_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    CONSTRAINT uq_developer_api_reconciliation_run_tenant_id UNIQUE (provider_tenant_id, run_id),
     CONSTRAINT ck_developer_api_reconciliation_run_completion
         CHECK ((state IN ('RUNNING') AND completed_at IS NULL)
             OR (state IN ('COMPLETED', 'PARTIAL', 'FAILED', 'CANCELLED') AND completed_at IS NOT NULL))
@@ -60,6 +61,8 @@ CREATE TABLE developer_api_artifact_reconciliation_findings (
     resolved_at TIMESTAMPTZ,
     CONSTRAINT uq_developer_api_reconciliation_finding
         UNIQUE (provider_tenant_id, finding_key),
+    CONSTRAINT uq_developer_api_reconciliation_finding_tenant_id
+        UNIQUE (provider_tenant_id, finding_id),
     CONSTRAINT ck_developer_api_reconciliation_finding_product
         CHECK ((product_id IS NULL) = (api_version IS NULL)),
     CONSTRAINT ck_developer_api_reconciliation_finding_resolution
@@ -98,8 +101,8 @@ CREATE TABLE developer_api_artifact_reconciliation_observations (
         REFERENCES developer_api_artifact_reconciliation_findings(provider_tenant_id, finding_id)
         ON DELETE RESTRICT,
     CONSTRAINT fk_developer_api_reconciliation_observation_run
-        FOREIGN KEY (run_id)
-        REFERENCES developer_api_artifact_reconciliation_runs(run_id)
+        FOREIGN KEY (provider_tenant_id, run_id)
+        REFERENCES developer_api_artifact_reconciliation_runs(provider_tenant_id, run_id)
         ON DELETE RESTRICT
 );
 
