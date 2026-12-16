@@ -79,7 +79,6 @@ class DocumentStorageApiArtifactInventoryTest {
         StorageInventoryRequest inventoryRequest;
         StorageInventoryPage inventoryPage = new StorageInventoryPage(List.of(), null);
         final AtomicReference<StorageKey> headKey = new AtomicReference<>();
-        final AtomicReference<IOException> unused = new AtomicReference<>();
         IOException failure;
         final java.util.concurrent.atomic.AtomicBoolean deleted = new java.util.concurrent.atomic.AtomicBoolean();
 
