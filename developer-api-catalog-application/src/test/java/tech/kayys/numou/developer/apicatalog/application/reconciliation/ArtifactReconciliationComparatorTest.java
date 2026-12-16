@@ -80,6 +80,16 @@ class ArtifactReconciliationComparatorTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("outside the storage inventory page");
     }
 
+
+    @Test
+    void doesNotCompareContentLengthWhenRegistryHasNoRecordedValue() {
+        var expected = new RegistryArtifactEntry(PRODUCT, "v1", "unknown-length", DIGEST_A, null);
+        var observed = storage("unknown-length", DIGEST_A, 8192);
+        var findings = comparator.compare(TENANT, List.of(expected),
+                Map.of("unknown-length", observed), List.of(), Set.of());
+        assertThat(findings).isEmpty();
+    }
+
     private static RegistryArtifactEntry registry(String reference, String digest, long length) {
         return new RegistryArtifactEntry(PRODUCT, "v1", reference, digest, length);
     }
