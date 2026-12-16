@@ -41,12 +41,97 @@ class PostgresApiProductRepositoryTest {
    s.execute("CREATE TABLE platform_outbox (entry_id uuid PRIMARY KEY,event_id uuid NOT NULL UNIQUE,tenant_id uuid,event_type text NOT NULL,payload jsonb NOT NULL,created_at timestamptz NOT NULL,available_at timestamptz NOT NULL,attempts integer NOT NULL DEFAULT 0,locked_until timestamptz,published_at timestamptz,last_error text)");
    s.execute("GRANT USAGE ON SCHEMA public TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_products,developer_api_versions,developer_api_scopes,developer_api_artifacts TO api_catalog_runtime");
+   s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_runs,developer_api_artifact_reconciliation_findings TO api_catalog_runtime");
+   s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_observations TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON developer_api_artifact_cleanup_audit TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT ON platform_outbox TO api_catalog_runtime");
   }
   runtime=new RoleDataSource(owner);
  }
  @BeforeEach void setup(){transactions=new ApiCatalogJdbcTransactionManager(runtime);repository=new PostgresApiProductRepository(transactions);}
+
+ @Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
+  TenantId tenant=TenantId.generate();
+  UUID runId=UUID.randomUUID(),findingId=UUID.randomUUID(),observationId=UUID.randomUUID();
+  String findingKey="a".repeat(64);
+  try(Connection connection=runtime.getConnection()){
+   connection.setAutoCommit(false);
+   try(PreparedStatement context=connection.prepareStatement("SELECT set_config('numou.tenant_id',?,true)")){
+    context.setString(1,tenant.value().toString());context.execute();
+   }
+   try(PreparedStatement run=connection.prepareStatement("""
+    INSERT INTO developer_api_artifact_reconciliation_runs
+      (run_id,provider_tenant_id,scan_mode,state,actor_reference,correlation_id)
+    VALUES(?,?, 'STORAGE_TO_REGISTRY','RUNNING','provider-admin','trace-reconciliation')
+    """)){
+    run.setObject(1,runId);run.setObject(2,tenant.value());assertThat(run.executeUpdate()).isEqualTo(1);
+   }
+   try(PreparedStatement finding=connection.prepareStatement("""
+    INSERT INTO developer_api_artifact_reconciliation_findings
+      (finding_id,provider_tenant_id,finding_key,finding_type,artifact_reference,
+       observed_sha256,observed_content_length,first_seen_at,last_seen_at)
+    VALUES(?,?,?,'UNREGISTERED_OBJECT','s3://api-catalog/orders/1.0.0/a.openapi',?,?,now(),now())
+    """)){
+    finding.setObject(1,findingId);finding.setObject(2,tenant.value());finding.setString(3,findingKey);
+    finding.setString(4,"b".repeat(64));finding.setLong(5,512);assertThat(finding.executeUpdate()).isEqualTo(1);
+   }
+   try(PreparedStatement observation=connection.prepareStatement("""
+    INSERT INTO developer_api_artifact_reconciliation_observations
+      (observation_id,provider_tenant_id,finding_id,run_id,observed_sha256,observed_content_length,observed_at)
+    VALUES(?,?,?,?,?,?,now())
+    """)){
+    observation.setObject(1,observationId);observation.setObject(2,tenant.value());
+    observation.setObject(3,findingId);observation.setObject(4,runId);
+    observation.setString(5,"b".repeat(64));observation.setLong(6,512);
+    assertThat(observation.executeUpdate()).isEqualTo(1);
+   }
+   try(PreparedStatement update=connection.prepareStatement("""
+    UPDATE developer_api_artifact_reconciliation_runs
+       SET pages_inspected=1,objects_inspected=1,revision=revision+1
+     WHERE provider_tenant_id=? AND run_id=?
+    """)){
+    update.setObject(1,tenant.value());update.setObject(2,runId);assertThat(update.executeUpdate()).isEqualTo(1);
+   }
+   try(PreparedStatement acknowledge=connection.prepareStatement("""
+    UPDATE developer_api_artifact_reconciliation_findings
+       SET resolution_state='ACKNOWLEDGED',acknowledged_actor='provider-admin',
+           acknowledgement_reason='Investigating unexpected upload',acknowledged_at=now()
+     WHERE provider_tenant_id=? AND finding_id=?
+    """)){
+    acknowledge.setObject(1,tenant.value());acknowledge.setObject(2,findingId);
+    assertThat(acknowledge.executeUpdate()).isEqualTo(1);
+   }
+   connection.commit();
+  }
+  try(Connection connection=runtime.getConnection()){
+   connection.setAutoCommit(false);
+   try(PreparedStatement context=connection.prepareStatement("SELECT set_config('numou.tenant_id',?,true)")){
+    context.setString(1,tenant.value().toString());context.execute();
+   }
+   assertThatThrownBy(()->{
+    try(PreparedStatement update=connection.prepareStatement("""
+     UPDATE developer_api_artifact_reconciliation_observations SET observed_content_length=999
+     WHERE provider_tenant_id=? AND observation_id=?
+     """)){
+     update.setObject(1,tenant.value());update.setObject(2,observationId);update.executeUpdate();
+    }
+   }).isInstanceOf(SQLException.class).hasMessageContaining("append-only");
+   connection.rollback();
+  }
+  TenantId other=TenantId.generate();
+  try(Connection connection=runtime.getConnection()){
+   connection.setAutoCommit(false);
+   try(PreparedStatement context=connection.prepareStatement("SELECT set_config('numou.tenant_id',?,true)")){
+    context.setString(1,other.value().toString());context.execute();
+   }
+   try(PreparedStatement query=connection.prepareStatement(
+     "SELECT count(*) FROM developer_api_artifact_reconciliation_runs WHERE provider_tenant_id=?")){
+    query.setObject(1,tenant.value());
+    try(ResultSet rows=query.executeQuery()){assertThat(rows.next()).isTrue();assertThat(rows.getLong(1)).isZero();}
+   }
+   connection.commit();
+  }
+ }
 
  @Test void roundTripsProductVersionsAndScopesWithoutEmittingCreationEventOnLoad(){
   TenantId tenant=TenantId.generate();ApiProduct product=product(tenant,"orders");
