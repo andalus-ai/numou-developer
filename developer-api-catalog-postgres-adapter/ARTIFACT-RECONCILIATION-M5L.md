@@ -1,55 +1,57 @@
-# M5l-a — Reconciliation Ledger Persistence
+# M5l — API artifact reconciliation
 
-**Status:** M5l-a persistence foundation, M5l-b bounded comparison core, and the first M5l-c PostgreSQL ledger implementation are in place. Storage integration and orchestration remain follow-up work.
+**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, and the first M5l-d shared-storage inventory adapter are implemented. End-to-end orchestration and registry membership lookup remain outstanding.
 
-This migration introduces the durable storage needed by the read-only API artifact reconciliation workflow.
+## Ownership and safety
 
-## Tables
+- Reconciliation is evidence-only and read-only against artifact lifecycle rows and storage objects.
+- No object bytes, credentials, signed URLs, or raw provider responses are persisted.
+- A provider inventory is bounded, tenant/prefix scoped, eventually consistent, and not a transactional snapshot.
+- Provider errors must propagate. Only a positive empty result from `DocumentStorage.head` represents confirmed absence.
+- An inventory observation alone is not proof of abandonment and must never trigger deletion, overwrite, or lifecycle transition.
+- Registry and storage cursors are independent; never compare them as if they shared one ordering or snapshot.
 
+## M5l-a — PostgreSQL ledger
+
+Tables:
 - `developer_api_artifact_reconciliation_runs`: tenant-scoped run identity, mode, state, trusted actor reference, correlation ID, resumable cursor, bounded progress counters, failure code and optimistic revision.
 - `developer_api_artifact_reconciliation_findings`: stable tenant-scoped finding key, expected/observed digest and size, allowlisted observed content metadata, first/last-seen timestamps, observation count and attributable resolution fields.
 - `developer_api_artifact_reconciliation_observations`: append-only per-run evidence for a finding.
 
-## Invariants
+All three tables enable and FORCE RLS. Observation foreign keys include the provider tenant. Run identity is immutable, progress is monotonic, terminal states are immutable, and observations cannot be updated/deleted/truncated.
 
-- All three tables enable and FORCE row-level security using `numou.tenant_id`.
-- Observation foreign keys include the provider tenant; a run or finding from another tenant cannot be referenced.
-- A run's identity is immutable, progress counters are monotonic, and terminal states cannot be changed.
-- Observation rows cannot be updated, deleted or truncated.
-- Acknowledgement and final resolution retain separate actor, reason and timestamp fields. Findings retain their original expected and observed evidence.
-- The schema does not add triggers or foreign-key paths that mutate `developer_api_artifacts`.
-- No artifact lifecycle state or object bytes are changed by this milestone.
+## M5l-b — bounded comparison core
+
+- Enforces a maximum of 1,000 entries per input page and rejects duplicate references.
+- Compares registry pages with per-reference storage HEAD results, and storage inventory pages with tenant-scoped registry membership results.
+- Emits `OBJECT_MISSING`, `DIGEST_MISMATCH`, `METADATA_MISMATCH`, and `UNREGISTERED_OBJECT`.
+- Uses stable SHA-256 finding identity from tenant and artifact reference.
+- Does not mutate lifecycle state or storage objects.
 
 ## M5l-c — PostgreSQL ledger
 
-The application port `ArtifactReconciliationLedger` and PostgreSQL implementation `PostgresArtifactReconciliationLedger` provide:
+The application `ArtifactReconciliationLedger` port and `PostgresArtifactReconciliationLedger` implementation provide tenant-scoped run creation, optimistic revisions, atomic page progress/evidence commits, finding upserts, and append-only observations. Stale revisions and terminal writes are rejected.
 
-- Tenant-scoped run creation, relying on the partial unique index to reject concurrent active runs for the same tenant and scan mode.
-- Optimistic run revision checks for page commits and terminal transitions.
-- Atomic page persistence: run cursor/progress advances in the same transaction as finding upserts and append-only observations.
-- Stable finding-key upserts that preserve operator acknowledgement/resolution attribution while refreshing observed evidence.
-- Bounded page input (maximum 1,000 findings) and metadata-only persistence.
+Ambiguous-commit retry idempotency is not implemented. Automated retry orchestration must remain disabled until a durable page/observation idempotency key exists.
 
-A stale page revision or terminal run is rejected. Database errors propagate and roll back cursor advancement and page evidence together. This first slice does not yet provide end-to-end retry idempotency for an ambiguously committed page; a durable page/observation idempotency key is a required follow-up before automated retries are enabled.
+## M5l-d — shared Document Storage adapter
 
-## Follow-up implementation slices
+`ApiArtifactStorageInventory` is the application port. `DocumentStorageApiArtifactInventory` implements it using only the shared `numou-document-storage-spi` contract:
+- inventory requests use the tenant UUID and the `api-catalog/` prefix, with page sizes capped at 1,000;
+- opaque continuation tokens are passed through unchanged;
+- returned keys are checked against the requested tenant and namespace;
+- per-reference HEAD validates the canonical API Catalog artifact URI and tenant key;
+- confirmed absence is represented as `Optional.empty()`; IO/provider failures remain failures;
+- no write, delete, or object-content operation is exposed.
 
-1. Implement the Document Storage adapter using `DocumentStorage.inventory(StorageInventoryRequest)` and `head(StorageKey)`; map provider-neutral metadata into the application projection types.
-2. Add tenant-scoped registry membership lookups and run orchestration around the bounded comparison core.
-3. Add authenticated REST queries and attributable finding-resolution commands.
-4. Extend Testcontainers coverage for concurrent starts, cursor resume, ambiguous commit retries, partial scans, RLS and operator resolution.
+The adapter retains the existing `s3://api-catalog/...` artifact-reference format as a logical catalog identifier for backward compatibility. The storage SPI itself remains provider-neutral.
 
-## M5l-b — Bounded comparison core
+## Remaining work
 
-`developer-api-catalog-application` now contains provider-neutral registry/storage projections, a discrepancy projection and `ArtifactReconciliationComparator`.
+1. Add tenant-scoped registry membership/page query contracts and PostgreSQL implementation.
+2. Build a bounded orchestration service that advances one independent source cursor at a time and records partial failures without misclassifying provider errors.
+3. Add durable page idempotency before enabling retries or automated resume after ambiguous commits.
+4. Add authenticated REST queries and attributable finding acknowledgement/resolution.
+5. Extend Testcontainers coverage for concurrent starts, cursor resume, partial scans, RLS and operator resolution.
 
-- Enforces a maximum of 1,000 entries per input page and rejects duplicate references rather than silently overwriting them.
-- Compares a registry page with per-reference storage `HEAD` results, and a storage inventory page with a tenant-scoped registry-membership result. It deliberately does **not** assume independently paginated registry and storage cursors are aligned; doing so would create false missing/unregistered findings.
-- Emits `OBJECT_MISSING`, `DIGEST_MISMATCH`, `METADATA_MISMATCH` and `UNREGISTERED_OBJECT`; matching objects do not create noisy `VERIFIED` findings.
-- Generates a stable SHA-256 finding identity from the tenant and artifact reference, so a discrepancy changing type updates one logical finding rather than creating a second identity.
-- Does not mutate lifecycle state, storage objects, or provider metadata.
-
-The current schema is a persistence foundation, not a claim that end-to-end reconciliation is already operational.
-
-
-The repository integration test now exercises page persistence, optimistic stale-page rejection, cursor advancement, append-only observation creation, and terminal-run protection.
+The current work is a set of tested boundaries and persistence slices, not yet an operational end-to-end reconciliation job.
