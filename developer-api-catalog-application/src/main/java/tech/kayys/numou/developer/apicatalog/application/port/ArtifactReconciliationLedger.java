@@ -6,6 +6,7 @@ import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
 import java.time.Instant;
 import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 
 /** Persistence boundary for durable, read-only API artifact reconciliation. */
@@ -32,7 +33,7 @@ public interface ArtifactReconciliationLedger {
                     || findings == null || findings.size() > 1000 || observedAt == null) {
                 throw new IllegalArgumentException("Invalid reconciliation page commit");
             }
-            findings = ListCopy.copy(findings);
+            findings = List.copyOf(findings);
             if (continuationCursor != null && continuationCursor.length() > 8192) {
                 throw new IllegalArgumentException("Continuation cursor exceeds maximum length");
             }
@@ -45,11 +46,4 @@ public interface ArtifactReconciliationLedger {
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
                      String failureCode, Instant completedAt);
 
-    /** Defensive copy helper kept private to this application contract. */
-    final class ListCopy {
-        private ListCopy() {}
-        static <T> Collection<T> copy(Collection<T> values) {
-            return java.util.List.copyOf(values);
-        }
-    }
 }
