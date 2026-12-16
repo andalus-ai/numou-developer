@@ -1,0 +1,49 @@
+name: Developer Platform CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: developer-platform-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Verify Developer Platform (JDK 21 / Quarkus 4.0.2)
+    runs-on: ubuntu-latest
+    timeout-minutes: 50
+    steps:
+      - name: Checkout Developer Platform
+        uses: actions/checkout@v4
+
+      - name: Checkout shared Numou framework source
+        uses: actions/checkout@v4
+        with:
+          repository: andalus-ai/numu
+          ref: b19bd0219cf0aaa13e460c790fc1ba696bf96378
+          path: numu
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: maven
+
+      - name: Install shared Maven parent
+        run: mvn -B -ntp -N -f numu/core/parent/pom.xml install
+
+      - name: Install shared framework reactor metadata
+        run: mvn -B -ntp -N -f numu/core/pom.xml install
+
+      - name: Build and install shared Foundation contracts
+        run: mvn -B -ntp -f numu/core/foundation/pom.xml install
+
+      - name: Verify all Developer Platform modules
+        run: mvn -B -ntp -f pom.xml verify
