@@ -29,7 +29,7 @@ CREATE INDEX ix_developer_api_reconciliation_runs_tenant_started
     ON developer_api_artifact_reconciliation_runs (provider_tenant_id, started_at DESC, run_id);
 
 CREATE UNIQUE INDEX uq_developer_api_reconciliation_runs_active
-    ON developer_api_artifact_reconciliation_runs (provider_tenant_id, scan_mode, started_at)
+    ON developer_api_artifact_reconciliation_runs (provider_tenant_id, scan_mode)
     WHERE state = 'RUNNING';
 
 CREATE TABLE developer_api_artifact_reconciliation_findings (
