@@ -53,6 +53,9 @@ CREATE TABLE developer_api_artifact_reconciliation_findings (
     observed_last_modified TIMESTAMPTZ,
     resolution_state VARCHAR(16) NOT NULL DEFAULT 'OPEN'
         CHECK (resolution_state IN ('OPEN', 'ACKNOWLEDGED', 'RESOLVED', 'FALSE_POSITIVE')),
+    acknowledged_actor VARCHAR(160),
+    acknowledgement_reason VARCHAR(500),
+    acknowledged_at TIMESTAMPTZ,
     first_seen_at TIMESTAMPTZ NOT NULL,
     last_seen_at TIMESTAMPTZ NOT NULL,
     observation_count BIGINT NOT NULL DEFAULT 1 CHECK (observation_count >= 1),
@@ -66,16 +69,20 @@ CREATE TABLE developer_api_artifact_reconciliation_findings (
     CONSTRAINT ck_developer_api_reconciliation_finding_product
         CHECK ((product_id IS NULL) = (api_version IS NULL)),
     CONSTRAINT ck_developer_api_reconciliation_finding_resolution
-        CHECK ((resolution_state = 'OPEN'
+        CHECK (
+            (resolution_state = 'OPEN'
+                AND acknowledged_actor IS NULL AND acknowledgement_reason IS NULL AND acknowledged_at IS NULL
                 AND resolution_actor IS NULL AND resolution_reason IS NULL AND resolved_at IS NULL)
             OR (resolution_state = 'ACKNOWLEDGED'
-                AND resolution_actor IS NOT NULL AND length(btrim(resolution_actor)) BETWEEN 1 AND 160
-                AND resolution_reason IS NOT NULL AND length(btrim(resolution_reason)) BETWEEN 1 AND 500
-                AND resolved_at IS NULL)
+                AND acknowledged_actor IS NOT NULL AND length(btrim(acknowledged_actor)) BETWEEN 1 AND 160
+                AND acknowledgement_reason IS NOT NULL AND length(btrim(acknowledgement_reason)) BETWEEN 1 AND 500
+                AND acknowledged_at IS NOT NULL
+                AND resolution_actor IS NULL AND resolution_reason IS NULL AND resolved_at IS NULL)
             OR (resolution_state IN ('RESOLVED', 'FALSE_POSITIVE')
                 AND resolution_actor IS NOT NULL AND length(btrim(resolution_actor)) BETWEEN 1 AND 160
                 AND resolution_reason IS NOT NULL AND length(btrim(resolution_reason)) BETWEEN 1 AND 500
-                AND resolved_at IS NOT NULL)),
+                AND resolved_at IS NOT NULL)
+        ),
     CONSTRAINT fk_developer_api_reconciliation_finding_artifact
         FOREIGN KEY (provider_tenant_id, product_id, api_version)
         REFERENCES developer_api_artifacts(provider_tenant_id, product_id, api_version)
