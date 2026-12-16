@@ -66,8 +66,12 @@ CREATE TABLE developer_api_artifact_reconciliation_findings (
     CONSTRAINT ck_developer_api_reconciliation_finding_product
         CHECK ((product_id IS NULL) = (api_version IS NULL)),
     CONSTRAINT ck_developer_api_reconciliation_finding_resolution
-        CHECK ((resolution_state IN ('OPEN', 'ACKNOWLEDGED')
+        CHECK ((resolution_state = 'OPEN'
                 AND resolution_actor IS NULL AND resolution_reason IS NULL AND resolved_at IS NULL)
+            OR (resolution_state = 'ACKNOWLEDGED'
+                AND resolution_actor IS NOT NULL AND length(btrim(resolution_actor)) BETWEEN 1 AND 160
+                AND resolution_reason IS NOT NULL AND length(btrim(resolution_reason)) BETWEEN 1 AND 500
+                AND resolved_at IS NULL)
             OR (resolution_state IN ('RESOLVED', 'FALSE_POSITIVE')
                 AND resolution_actor IS NOT NULL AND length(btrim(resolution_actor)) BETWEEN 1 AND 160
                 AND resolution_reason IS NOT NULL AND length(btrim(resolution_reason)) BETWEEN 1 AND 500
