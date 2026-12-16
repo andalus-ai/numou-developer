@@ -26,6 +26,12 @@ public record StorageArtifactEntry(
             sha256 = null;
         }
         if (contentLength < 0) throw new IllegalArgumentException("contentLength must be non-negative");
-        if (contentType != null && contentType.isBlank()) contentType = null;
+        if (contentType != null) {
+            contentType = contentType.trim();
+            if (contentType.isEmpty()) contentType = null;
+            else if (contentType.length() > 160) {
+                throw new IllegalArgumentException("contentType exceeds 160 characters");
+            }
+        }
     }
 }
