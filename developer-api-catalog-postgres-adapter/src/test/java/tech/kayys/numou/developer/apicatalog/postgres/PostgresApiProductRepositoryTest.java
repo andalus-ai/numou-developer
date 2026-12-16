@@ -92,6 +92,13 @@ class PostgresApiProductRepositoryTest {
     """)){
     update.setObject(1,tenant.value());update.setObject(2,runId);assertThat(update.executeUpdate()).isEqualTo(1);
    }
+   connection.commit();
+  }
+  try(Connection connection=runtime.getConnection()){
+   connection.setAutoCommit(false);
+   try(PreparedStatement context=connection.prepareStatement("SELECT set_config('numou.tenant_id',?,true)")){
+    context.setString(1,tenant.value().toString());context.execute();
+   }
    assertThatThrownBy(()->{
     try(PreparedStatement update=connection.prepareStatement("""
      UPDATE developer_api_artifact_reconciliation_observations SET observed_content_length=999
@@ -100,7 +107,7 @@ class PostgresApiProductRepositoryTest {
      update.setObject(1,tenant.value());update.setObject(2,observationId);update.executeUpdate();
     }
    }).isInstanceOf(SQLException.class).hasMessageContaining("append-only");
-   connection.commit();
+   connection.rollback();
   }
   TenantId other=TenantId.generate();
   try(Connection connection=runtime.getConnection()){
