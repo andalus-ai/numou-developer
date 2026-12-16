@@ -133,6 +133,55 @@ class PostgresApiProductRepositoryTest {
   }
  }
 
+ @Test void reconciliationPageCommitAtomicallyPersistsEvidenceAndAdvancesCursor(){
+  TenantId tenant=TenantId.generate();UUID runId=UUID.randomUUID();Instant observedAt=Instant.now();
+  var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY,
+    "provider-admin","trace-m5l-c",observedAt)).await().indefinitely();
+  var finding=new tech.kayys.numou.developer.apicatalog.application.reconciliation.ArtifactReconciliationFinding(
+    "c".repeat(64),
+    tech.kayys.numou.developer.apicatalog.application.reconciliation.ArtifactReconciliationFinding.FindingType.UNREGISTERED_OBJECT,
+    null,null,"rustfs://api-specs/orders/unregistered.yaml",null,"d".repeat(64),
+    null,256L,"application/yaml",observedAt);
+  var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,1,"opaque-cursor-2",1,List.of(finding),observedAt);
+  assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
+  assertThatThrownBy(()->ledger.commitPage(tenant,page).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  try(Connection connection=runtime.getConnection()){
+   connection.setAutoCommit(false);
+   try(PreparedStatement context=connection.prepareStatement("SELECT set_config('numou.tenant_id',?,true)")){
+    context.setString(1,tenant.value().toString());context.execute();
+   }
+   try(PreparedStatement query=connection.prepareStatement("""
+    SELECT r.revision,r.pages_inspected,r.objects_inspected,r.continuation_cursor,
+           f.observation_count,
+           (SELECT count(*) FROM developer_api_artifact_reconciliation_observations o
+             WHERE o.provider_tenant_id=f.provider_tenant_id AND o.finding_id=f.finding_id) AS observations
+      FROM developer_api_artifact_reconciliation_runs r
+      JOIN developer_api_artifact_reconciliation_findings f
+        ON f.provider_tenant_id=r.provider_tenant_id
+     WHERE r.provider_tenant_id=? AND r.run_id=? AND f.finding_key=?
+    """)){
+    query.setObject(1,tenant.value());query.setObject(2,runId);query.setString(3,"c".repeat(64));
+    try(ResultSet rows=query.executeQuery()){
+     assertThat(rows.next()).isTrue();assertThat(rows.getLong("revision")).isEqualTo(2);
+     assertThat(rows.getLong("pages_inspected")).isEqualTo(1);assertThat(rows.getLong("objects_inspected")).isEqualTo(1);
+     assertThat(rows.getString("continuation_cursor")).isEqualTo("opaque-cursor-2");
+     assertThat(rows.getLong("observation_count")).isEqualTo(1);assertThat(rows.getLong("observations")).isEqualTo(1);
+    }
+   }
+   connection.commit();
+  }catch(SQLException failure){throw new IllegalStateException(failure);}
+  ledger.finish(tenant,runId,2,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.COMPLETED,
+    null,observedAt.plusSeconds(1)).await().indefinitely();
+  assertThatThrownBy(()->ledger.commitPage(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,3,null,0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+ }
+
  @Test void roundTripsProductVersionsAndScopesWithoutEmittingCreationEventOnLoad(){
   TenantId tenant=TenantId.generate();ApiProduct product=product(tenant,"orders");
   repository.save(tenant,product,0).await().indefinitely();
