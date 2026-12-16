@@ -1,12 +1,12 @@
 # M5l — API artifact reconciliation
 
-**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, and the first M5l-d shared-storage inventory adapter are implemented. End-to-end orchestration and registry membership lookup remain outstanding.
+**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, M5l-d shared Document Storage adapter, and M5l-e registry inventory/membership read model are implemented. End-to-end orchestration, durable page idempotency, and operator APIs remain outstanding.
 
 ## Ownership and safety
 
 - Reconciliation is evidence-only and read-only against artifact lifecycle rows and storage objects.
 - No object bytes, credentials, signed URLs, or raw provider responses are persisted.
-- A provider inventory is bounded, tenant/prefix scoped, eventually consistent, and not a transactional snapshot.
+- Storage inventory is bounded, tenant/prefix scoped, eventually consistent, and not a transactional snapshot.
 - Provider errors must propagate. Only a positive empty result from `DocumentStorage.head` represents confirmed absence.
 - An inventory observation alone is not proof of abandonment and must never trigger deletion, overwrite, or lifecycle transition.
 - Registry and storage cursors are independent; never compare them as if they shared one ordering or snapshot.
@@ -27,6 +27,7 @@ All three tables enable and FORCE RLS. Observation foreign keys include the prov
 - Emits `OBJECT_MISSING`, `DIGEST_MISMATCH`, `METADATA_MISMATCH`, and `UNREGISTERED_OBJECT`.
 - Uses stable SHA-256 finding identity from tenant and artifact reference.
 - Does not mutate lifecycle state or storage objects.
+- Does not report a content-length mismatch when the registry has no recorded expected length.
 
 ## M5l-c — PostgreSQL ledger
 
@@ -46,12 +47,23 @@ Ambiguous-commit retry idempotency is not implemented. Automated retry orchestra
 
 The adapter retains the existing `s3://api-catalog/...` artifact-reference format as a logical catalog identifier for backward compatibility. The storage SPI itself remains provider-neutral.
 
+## M5l-e — registry inventory and membership
+
+`ApiArtifactRegistryInventory` is the application read port. `PostgresApiArtifactRegistryInventory` reads the tenant-scoped artifact lifecycle registry:
+- pages are keyset-paginated by the unique artifact reference, ordered deterministically, and bounded to 1,000 rows;
+- continuation cursors are opaque URL-safe Base64 tokens, validated before use and never treated as tenant authority;
+- membership lookup accepts at most 1,000 unique references and returns only references owned by the trusted tenant;
+- tombstoned `DELETED` artifacts are excluded from active registry membership;
+- all queries run through `ApiCatalogJdbcTransactionManager`, with tenant context and explicit tenant predicates;
+- registry content length remains nullable because older or not-yet-enriched lifecycle rows may not have a recorded length. Comparator logic skips length comparison when it is unknown.
+
+Registry keyset pagination is deterministic but is not a multi-page database snapshot. Concurrent registry changes may be observed between pages; orchestration must preserve that limitation and never interpret one pass as a globally consistent snapshot.
+
 ## Remaining work
 
-1. Add tenant-scoped registry membership/page query contracts and PostgreSQL implementation.
-2. Build a bounded orchestration service that advances one independent source cursor at a time and records partial failures without misclassifying provider errors.
-3. Add durable page idempotency before enabling retries or automated resume after ambiguous commits.
-4. Add authenticated REST queries and attributable finding acknowledgement/resolution.
-5. Extend Testcontainers coverage for concurrent starts, cursor resume, partial scans, RLS and operator resolution.
+1. Add durable page/observation idempotency and explicit source-specific cursors to the run ledger.
+2. Build bounded orchestration over independent registry and storage cursors, including accurate PARTIAL/FAILED handling.
+3. Add authenticated read/query endpoints and attributable finding acknowledgement/resolution.
+4. Extend Testcontainers coverage for concurrent starts, cursor resume, partial scans, RLS and operator resolution.
 
-The current work is a set of tested boundaries and persistence slices, not yet an operational end-to-end reconciliation job.
+The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
