@@ -92,6 +92,15 @@ class PostgresApiProductRepositoryTest {
     """)){
     update.setObject(1,tenant.value());update.setObject(2,runId);assertThat(update.executeUpdate()).isEqualTo(1);
    }
+   try(PreparedStatement acknowledge=connection.prepareStatement("""
+    UPDATE developer_api_artifact_reconciliation_findings
+       SET resolution_state='ACKNOWLEDGED',acknowledged_actor='provider-admin',
+           acknowledgement_reason='Investigating unexpected upload',acknowledged_at=now()
+     WHERE provider_tenant_id=? AND finding_id=?
+    """)){
+    acknowledge.setObject(1,tenant.value());acknowledge.setObject(2,findingId);
+    assertThat(acknowledge.executeUpdate()).isEqualTo(1);
+   }
    connection.commit();
   }
   try(Connection connection=runtime.getConnection()){
