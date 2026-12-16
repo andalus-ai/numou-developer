@@ -16,7 +16,7 @@ This migration introduces the durable storage needed by the read-only API artifa
 - Observation foreign keys include the provider tenant; a run or finding from another tenant cannot be referenced.
 - A run's identity is immutable, progress counters are monotonic, and terminal states cannot be changed.
 - Observation rows cannot be updated, deleted or truncated.
-- Finding resolution requires an actor, reason and timestamp. Findings retain their original expected and observed evidence.
+- Acknowledgement and final resolution retain separate actor, reason and timestamp fields. Findings retain their original expected and observed evidence.
 - The schema does not add triggers or foreign-key paths that mutate `developer_api_artifacts`.
 - No artifact lifecycle state or object bytes are changed by this milestone.
 
