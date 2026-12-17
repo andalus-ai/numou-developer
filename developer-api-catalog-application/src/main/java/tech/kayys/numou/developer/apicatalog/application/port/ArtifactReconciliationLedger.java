@@ -26,13 +26,32 @@ public interface ArtifactReconciliationLedger {
         }
     }
 
+    record RunSnapshot(UUID runId, ScanMode scanMode, RunState state, long revision,
+                        String registryCursor, String storageCursor,
+                        boolean registryComplete, boolean storageComplete,
+                        PageSource lastPageSource, long pagesInspected, long objectsInspected) {
+        public RunSnapshot {
+            if (runId == null || scanMode == null || state == null || revision < 1
+                    || pagesInspected < 0 || objectsInspected < 0) {
+                throw new IllegalArgumentException("Invalid reconciliation run snapshot");
+            }
+        }
+        public boolean completeForMode() {
+            return switch (scanMode) {
+                case REGISTRY_TO_STORAGE -> registryComplete;
+                case STORAGE_TO_REGISTRY -> storageComplete;
+                case FULL -> registryComplete && storageComplete;
+            };
+        }
+    }
+
     /**
      * A page is identified by a caller-generated stable key scoped to one run and source.
      * Replaying the same key and payload returns the original committed revision without
      * appending duplicate observations; reusing the key for different evidence is rejected.
      */
     record PageCommit(UUID runId, long expectedRevision, PageSource source, String idempotencyKey,
-                      String continuationCursor, long objectsInspected,
+                      String continuationCursor, boolean sourceComplete, long objectsInspected,
                       Collection<ArtifactReconciliationFinding> findings, Instant observedAt) {
         public PageCommit {
             if (runId == null || expectedRevision < 1 || source == null
@@ -44,10 +63,17 @@ public interface ArtifactReconciliationLedger {
             if (continuationCursor != null && continuationCursor.length() > 8192) {
                 throw new IllegalArgumentException("Continuation cursor exceeds maximum length");
             }
+            if (sourceComplete && continuationCursor != null) {
+                throw new IllegalArgumentException("A completed source page cannot retain a continuation cursor");
+            }
+            if (!sourceComplete && continuationCursor == null) {
+                throw new IllegalArgumentException("A non-terminal source page must provide a continuation cursor");
+            }
         }
     }
 
     Uni<Void> start(TenantId tenant, RunStart run);
+    Uni<RunSnapshot> find(TenantId tenant, UUID runId);
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
     Uni<Long> commitPage(TenantId tenant, PageCommit page);
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
