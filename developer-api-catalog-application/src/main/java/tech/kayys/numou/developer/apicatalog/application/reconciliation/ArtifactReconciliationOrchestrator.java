@@ -133,7 +133,7 @@ public final class ArtifactReconciliationOrchestrator {
                         ? snapshot.registryCursor() : snapshot.storageCursor();
                 boolean complete = page.source() == PageSource.REGISTRY
                         ? snapshot.registryComplete() : snapshot.storageComplete();
-                if (!Objects.equals(page.source() == PageSource.REGISTRY ? snapshot.registryCursor() : snapshot.storageCursor(), persistedCursor)) {
+                if (!Objects.equals(page.sourceCursor(), persistedCursor)) {
                     return Uni.createFrom().failure(new IllegalArgumentException("Prepared page cursor is stale"));
                 }
                 if (complete) {
@@ -219,7 +219,7 @@ public final class ArtifactReconciliationOrchestrator {
                 List<ArtifactReconciliationFinding> findings = comparator.compare(tenant.value(),
                         List.of(), Map.of(), page.objects(), registered);
                 return new PageCommit(runId, revision, PageSource.STORAGE, idempotencyKey,
-                        page.continuationCursor(), page.continuationCursor() == null,
+                        cursor, page.continuationCursor(), page.continuationCursor() == null,
                         page.objects().size(), findings, observedAt);
             });
         });
