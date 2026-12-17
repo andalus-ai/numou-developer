@@ -147,7 +147,7 @@ class PostgresApiProductRepositoryTest {
     null,256L,"application/yaml",observedAt);
   var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "storage-page-0001","opaque-cursor-2",false,1,List.of(finding),observedAt);
+    "storage-page-0001",null,"opaque-cursor-2",false,1,List.of(finding),observedAt);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
   var snapshot=ledger.find(tenant,runId).await().indefinitely();
@@ -156,7 +156,7 @@ class PostgresApiProductRepositoryTest {
   assertThat(snapshot.storageComplete()).isFalse();
   var changedPayload=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,2,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "storage-page-0001","different-cursor",false,1,List.of(),observedAt);
+    "storage-page-0001",null,"different-cursor",false,1,List.of(),observedAt);
   assertThatThrownBy(()->ledger.commitPage(tenant,changedPayload).await().indefinitely())
     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("different page evidence");
   try(Connection connection=runtime.getConnection()){
@@ -197,7 +197,7 @@ class PostgresApiProductRepositoryTest {
     null,observedAt.plusSeconds(1)).await().indefinitely();
   assertThatThrownBy(()->ledger.commitPage(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,3,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "storage-page-after-terminal","terminal-cursor",false,0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
+    "storage-page-after-terminal","opaque-cursor-2","terminal-cursor",false,0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
     .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
  }
 
