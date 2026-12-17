@@ -28,11 +28,6 @@ public class ApiCatalogHandlerProducers {
     @Inject ArtifactReconciliationLedger reconciliationLedger;
 
     @Produces @ApplicationScoped
-    ArtifactReconciliationComparator artifactReconciliationComparator() {
-        return new ArtifactReconciliationComparator();
-    }
-
-    @Produces @ApplicationScoped
     ArtifactReconciliationOrchestrator artifactReconciliationOrchestrator() {
         return new ArtifactReconciliationOrchestrator(artifactRegistryInventory, artifactStorageInventory,
                 reconciliationLedger, new ArtifactReconciliationComparator());
