@@ -45,6 +45,21 @@ public final class ArtifactReconciliationOrchestrator {
         this.comparator = Objects.requireNonNull(comparator, "comparator");
     }
 
+    /** Selects the next source fairly for FULL scans; callers still supply the persisted cursor/revision. */
+    public PageSource nextSource(RunSnapshot snapshot) {
+        Objects.requireNonNull(snapshot, "snapshot");
+        return switch (snapshot.scanMode()) {
+            case REGISTRY_TO_STORAGE -> snapshot.registryComplete() ? null : PageSource.REGISTRY;
+            case STORAGE_TO_REGISTRY -> snapshot.storageComplete() ? null : PageSource.STORAGE;
+            case FULL -> {
+                if (snapshot.registryComplete() && snapshot.storageComplete()) yield null;
+                if (snapshot.registryComplete()) yield PageSource.STORAGE;
+                if (snapshot.storageComplete()) yield PageSource.REGISTRY;
+                yield snapshot.lastPageSource() == PageSource.REGISTRY ? PageSource.STORAGE : PageSource.REGISTRY;
+            }
+        };
+    }
+
     public Uni<StepResult> processNextPage(TenantId tenant, UUID runId, PageSource source,
             long expectedRevision, String sourceCursor, String idempotencyKey,
             int pageSize, Instant observedAt) {
