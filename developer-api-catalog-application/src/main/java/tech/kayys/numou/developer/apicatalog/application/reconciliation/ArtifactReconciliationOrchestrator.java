@@ -1,0 +1,165 @@
+package tech.kayys.numou.developer.apicatalog.application.reconciliation;
+
+import io.smallrye.mutiny.Uni;
+import jakarta.enterprise.context.ApplicationScoped;
+import tech.kayys.numou.developer.apicatalog.application.port.ApiArtifactRegistryInventory;
+import tech.kayys.numou.developer.apicatalog.application.port.ApiArtifactStorageInventory;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunSnapshot;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState;
+import tech.kayys.numou.foundation.domain.tenant.TenantId;
+
+import java.time.Instant;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.UUID;
+
+/**
+ * Bounded, caller-driven reconciliation orchestration.
+ *
+ * Exactly one source page is read and committed per invocation. The caller supplies the
+ * expected run revision, source cursor and stable idempotency key, and must reuse all three
+ * after an ambiguous commit. Provider failures propagate and never become missing-object findings.
+ */
+@ApplicationScoped
+public final class ArtifactReconciliationOrchestrator {
+    public static final int MAX_PAGE_SIZE = 1000;
+
+    public record StepResult(UUID runId, PageSource source, long committedRevision,
+                             String nextCursor, boolean sourceComplete,
+                             RunState runState, long pagesInspected, long objectsInspected) { }
+
+    private final ApiArtifactRegistryInventory registry;
+    private final ApiArtifactStorageInventory storage;
+    private final ArtifactReconciliationLedger ledger;
+    private final ArtifactReconciliationComparator comparator;
+
+    public ArtifactReconciliationOrchestrator(ApiArtifactRegistryInventory registry,
+            ApiArtifactStorageInventory storage, ArtifactReconciliationLedger ledger,
+            ArtifactReconciliationComparator comparator) {
+        this.registry = Objects.requireNonNull(registry, "registry");
+        this.storage = Objects.requireNonNull(storage, "storage");
+        this.ledger = Objects.requireNonNull(ledger, "ledger");
+        this.comparator = Objects.requireNonNull(comparator, "comparator");
+    }
+
+    public Uni<StepResult> processNextPage(TenantId tenant, UUID runId, PageSource source,
+            long expectedRevision, String sourceCursor, String idempotencyKey,
+            int pageSize, Instant observedAt) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(runId, "runId");
+        Objects.requireNonNull(source, "source");
+        Objects.requireNonNull(idempotencyKey, "idempotencyKey");
+        Objects.requireNonNull(observedAt, "observedAt");
+        if (expectedRevision < 1 || pageSize < 1 || pageSize > MAX_PAGE_SIZE
+                || idempotencyKey.isBlank() || idempotencyKey.length() > 160
+                || (sourceCursor != null && sourceCursor.length() > 8192)) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid reconciliation page request"));
+        }
+
+        return ledger.find(tenant, runId).flatMap(snapshot -> {
+            if (snapshot.state() != RunState.RUNNING) {
+                return Uni.createFrom().failure(new IllegalStateException("Reconciliation run is not RUNNING"));
+            }
+            if (!supports(snapshot.scanMode(), source)) {
+                return Uni.createFrom().failure(new IllegalArgumentException("Page source is not enabled for this scan mode"));
+            }
+            if (expectedRevision > snapshot.revision()) {
+                return Uni.createFrom().failure(new IllegalArgumentException("Expected revision is ahead of the persisted run"));
+            }
+            if (expectedRevision == snapshot.revision()) {
+                String persistedCursor = source == PageSource.REGISTRY
+                        ? snapshot.registryCursor() : snapshot.storageCursor();
+                boolean complete = source == PageSource.REGISTRY
+                        ? snapshot.registryComplete() : snapshot.storageComplete();
+                if (!Objects.equals(sourceCursor, persistedCursor)) {
+                    return Uni.createFrom().failure(new IllegalArgumentException("Source cursor does not match persisted progress"));
+                }
+                if (complete) {
+                    return Uni.createFrom().failure(new IllegalStateException("Reconciliation source is already complete"));
+                }
+            }
+
+            Uni<PageCommit> page = source == PageSource.REGISTRY
+                    ? registryPage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt)
+                    : storagePage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt);
+
+            return page.flatMap(commit -> ledger.commitPage(tenant, commit))
+                    .flatMap(revision -> ledger.find(tenant, runId).flatMap(afterCommit -> {
+                        Uni<RunSnapshot> terminal = afterCommit.state() == RunState.RUNNING
+                                && afterCommit.completeForMode()
+                                ? ledger.finish(tenant, runId, afterCommit.revision(), RunState.COMPLETED,
+                                        null, observedAt).replaceWith(ledger.find(tenant, runId))
+                                : Uni.createFrom().item(afterCommit);
+                        return terminal.map(finalSnapshot -> new StepResult(runId, source, revision,
+                                source == PageSource.REGISTRY ? finalSnapshot.registryCursor() : finalSnapshot.storageCursor(),
+                                source == PageSource.REGISTRY ? finalSnapshot.registryComplete() : finalSnapshot.storageComplete(),
+                                finalSnapshot.state(), finalSnapshot.pagesInspected(), finalSnapshot.objectsInspected()));
+                    }));
+        });
+    }
+
+    /** Explicitly ends a non-complete run; partial requires at least one committed page. */
+    public Uni<Void> terminate(TenantId tenant, UUID runId, long expectedRevision,
+                               RunState terminalState, String failureCode, Instant completedAt) {
+        if (terminalState != RunState.PARTIAL && terminalState != RunState.FAILED
+                && terminalState != RunState.CANCELLED) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Only PARTIAL, FAILED or CANCELLED termination is allowed"));
+        }
+        return ledger.find(tenant, runId).flatMap(snapshot -> {
+            if (snapshot.state() != RunState.RUNNING || snapshot.revision() != expectedRevision) {
+                return Uni.createFrom().failure(new IllegalStateException("Run state or revision changed; reload before termination"));
+            }
+            if (terminalState == RunState.PARTIAL && snapshot.pagesInspected() == 0) {
+                return Uni.createFrom().failure(new IllegalArgumentException("A PARTIAL run must contain committed page evidence"));
+            }
+            return ledger.finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt);
+        });
+    }
+
+    private Uni<PageCommit> registryPage(TenantId tenant, UUID runId, String cursor, int pageSize,
+            long revision, String idempotencyKey, Instant observedAt) {
+        return registry.inventory(tenant, pageSize, cursor).flatMap(page ->
+                headSequentially(tenant, page.artifacts(), 0, new HashMap<>()).map(heads -> {
+                    List<ArtifactReconciliationFinding> findings = comparator.compare(tenant.value(),
+                            page.artifacts(), heads, List.of(), java.util.Set.of());
+                    return new PageCommit(runId, revision, PageSource.REGISTRY, idempotencyKey,
+                            page.continuationCursor(), page.continuationCursor() == null,
+                            page.artifacts().size(), findings, observedAt);
+                }));
+    }
+
+    private Uni<Map<String, StorageArtifactEntry>> headSequentially(TenantId tenant,
+            List<RegistryArtifactEntry> entries, int index, Map<String, StorageArtifactEntry> found) {
+        if (index >= entries.size()) return Uni.createFrom().item(Map.copyOf(found));
+        RegistryArtifactEntry expected = entries.get(index);
+        return storage.head(tenant, expected.artifactReference()).flatMap(optional -> {
+            optional.ifPresent(value -> found.put(expected.artifactReference(), value));
+            return headSequentially(tenant, entries, index + 1, found);
+        });
+    }
+
+    private Uni<PageCommit> storagePage(TenantId tenant, UUID runId, String cursor, int pageSize,
+            long revision, String idempotencyKey, Instant observedAt) {
+        return storage.inventory(tenant, pageSize, cursor).flatMap(page -> {
+            List<String> references = page.objects().stream().map(StorageArtifactEntry::artifactReference).toList();
+            return registry.findRegisteredReferences(tenant, references).map(registered -> {
+                List<ArtifactReconciliationFinding> findings = comparator.compare(tenant.value(),
+                        List.of(), Map.of(), page.objects(), registered);
+                return new PageCommit(runId, revision, PageSource.STORAGE, idempotencyKey,
+                        page.continuationCursor(), page.continuationCursor() == null,
+                        page.objects().size(), findings, observedAt);
+            });
+        });
+    }
+
+    private static boolean supports(ArtifactReconciliationLedger.ScanMode mode, PageSource source) {
+        return mode == ArtifactReconciliationLedger.ScanMode.FULL
+                || (mode == ArtifactReconciliationLedger.ScanMode.REGISTRY_TO_STORAGE && source == PageSource.REGISTRY)
+                || (mode == ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY && source == PageSource.STORAGE);
+    }
+}
