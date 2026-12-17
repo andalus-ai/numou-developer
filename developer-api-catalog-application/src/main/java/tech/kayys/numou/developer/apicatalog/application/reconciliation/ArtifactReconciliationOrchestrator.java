@@ -196,7 +196,7 @@ public final class ArtifactReconciliationOrchestrator {
                     List<ArtifactReconciliationFinding> findings = comparator.compare(tenant.value(),
                             page.artifacts(), heads, List.of(), java.util.Set.of());
                     return new PageCommit(runId, revision, PageSource.REGISTRY, idempotencyKey,
-                            page.continuationCursor(), page.continuationCursor() == null,
+                            cursor, page.continuationCursor(), page.continuationCursor() == null,
                             page.artifacts().size(), findings, observedAt);
                 }));
     }
