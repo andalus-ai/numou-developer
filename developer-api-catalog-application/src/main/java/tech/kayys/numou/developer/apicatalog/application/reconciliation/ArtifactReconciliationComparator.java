@@ -1,5 +1,7 @@
 package tech.kayys.numou.developer.apicatalog.application.reconciliation;
 
+import jakarta.enterprise.context.ApplicationScoped;
+
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -11,6 +13,7 @@ import java.util.*;
  * inventory page is checked against tenant-scoped registry membership lookups.
  * This class is read-only and never changes artifact lifecycle or storage state.
  */
+@ApplicationScoped
 public final class ArtifactReconciliationComparator {
     public static final int MAX_PAGE_SIZE = 1000;
 
