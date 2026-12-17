@@ -75,7 +75,10 @@ public final class ArtifactReconciliationOrchestrator {
         }
 
         return ledger.find(tenant, runId).flatMap(snapshot -> {
-            if (snapshot.state() != RunState.RUNNING) {
+            // A stale expected revision is allowed to reach the ledger receipt lookup even
+            // after terminalization. Exact committed pages replay; unreceipted stale pages
+            // still fail the ledger's state/revision compare-and-set.
+            if (snapshot.state() != RunState.RUNNING && expectedRevision >= snapshot.revision()) {
                 return Uni.createFrom().failure(new IllegalStateException("Reconciliation run is not RUNNING"));
             }
             if (!supports(snapshot.scanMode(), source)) {
