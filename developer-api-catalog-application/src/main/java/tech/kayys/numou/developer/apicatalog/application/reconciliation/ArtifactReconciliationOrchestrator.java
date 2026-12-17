@@ -102,17 +102,33 @@ public final class ArtifactReconciliationOrchestrator {
                     : storagePage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt);
 
             return page.flatMap(commit -> ledger.commitPage(tenant, commit))
-                    .flatMap(revision -> ledger.find(tenant, runId).flatMap(afterCommit -> {
-                        Uni<RunSnapshot> terminal = afterCommit.state() == RunState.RUNNING
-                                && afterCommit.completeForMode()
-                                ? ledger.finish(tenant, runId, afterCommit.revision(), RunState.COMPLETED,
-                                        null, observedAt).replaceWith(ledger.find(tenant, runId))
-                                : Uni.createFrom().item(afterCommit);
-                        return terminal.map(finalSnapshot -> new StepResult(runId, source, revision,
-                                source == PageSource.REGISTRY ? finalSnapshot.registryCursor() : finalSnapshot.storageCursor(),
-                                source == PageSource.REGISTRY ? finalSnapshot.registryComplete() : finalSnapshot.storageComplete(),
-                                finalSnapshot.state(), finalSnapshot.pagesInspected(), finalSnapshot.objectsInspected()));
-                    }));
+                    .flatMap(revision -> ledger.find(tenant, runId).map(snapshot ->
+                            new StepResult(runId, source, revision,
+                                    source == PageSource.REGISTRY ? snapshot.registryCursor() : snapshot.storageCursor(),
+                                    source == PageSource.REGISTRY ? snapshot.registryComplete() : snapshot.storageComplete(),
+                                    snapshot.state(), snapshot.pagesInspected(), snapshot.objectsInspected())));
+        });
+    }
+
+    /**
+     * Completes a run only after every required source has committed its terminal page.
+     * Kept separate from page commit so a lost response can replay its receipt before
+     * the run becomes terminal.
+     */
+    public Uni<RunSnapshot> completeIfReady(TenantId tenant, UUID runId,
+                                             long expectedRevision, Instant completedAt) {
+        return ledger.find(tenant, runId).flatMap(snapshot -> {
+            if (snapshot.state() == RunState.COMPLETED && snapshot.completeForMode()) {
+                return Uni.createFrom().item(snapshot);
+            }
+            if (snapshot.state() != RunState.RUNNING || snapshot.revision() != expectedRevision) {
+                return Uni.createFrom().failure(new IllegalStateException("Run state or revision changed; reload before completion"));
+            }
+            if (!snapshot.completeForMode()) {
+                return Uni.createFrom().failure(new IllegalStateException("Required reconciliation sources are not complete"));
+            }
+            return ledger.finish(tenant, runId, expectedRevision, RunState.COMPLETED, null, completedAt)
+                    .flatMap(ignored -> ledger.find(tenant, runId));
         });
     }
 
