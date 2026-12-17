@@ -197,7 +197,8 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     private static String payloadDigest(PageCommit page) {
         StringBuilder canonical = new StringBuilder()
                 .append(page.runId()).append('|').append(page.source()).append('|')
-                .append(page.continuationCursor()).append('|').append(page.sourceComplete()).append('|').append(page.objectsInspected())
+                .append(page.sourceCursor()).append('|').append(page.continuationCursor()).append('|')
+                .append(page.sourceComplete()).append('|').append(page.objectsInspected())
                 .append('|').append(page.observedAt());
         page.findings().stream().sorted(Comparator.comparing(ArtifactReconciliationFinding::findingKey))
                 .forEach(f -> canonical.append('|').append(f.findingKey()).append('|').append(f.findingType())
