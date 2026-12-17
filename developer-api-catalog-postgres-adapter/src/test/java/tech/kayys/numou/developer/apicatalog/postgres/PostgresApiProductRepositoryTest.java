@@ -147,12 +147,12 @@ class PostgresApiProductRepositoryTest {
     null,256L,"application/yaml",observedAt);
   var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "storage-page-0001","opaque-cursor-2",1,List.of(finding),observedAt);
+    "storage-page-0001","opaque-cursor-2",false,1,List.of(finding),observedAt);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
   var changedPayload=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,2,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "storage-page-0001","different-cursor",1,List.of(),observedAt);
+    "storage-page-0001","different-cursor",false,1,List.of(),observedAt);
   assertThatThrownBy(()->ledger.commitPage(tenant,changedPayload).await().indefinitely())
     .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("different page evidence");
   try(Connection connection=runtime.getConnection()){
@@ -162,7 +162,7 @@ class PostgresApiProductRepositoryTest {
    }
    try(PreparedStatement query=connection.prepareStatement("""
     SELECT r.revision,r.pages_inspected,r.objects_inspected,r.continuation_cursor,
-           r.registry_cursor,r.storage_cursor,
+           r.registry_cursor,r.storage_cursor,r.registry_complete,r.storage_complete,
            (SELECT count(*) FROM developer_api_artifact_reconciliation_page_receipts p
              WHERE p.provider_tenant_id=r.provider_tenant_id AND p.run_id=r.run_id) AS receipts,
            f.observation_count,
@@ -180,6 +180,8 @@ class PostgresApiProductRepositoryTest {
      assertThat(rows.getString("continuation_cursor")).isEqualTo("opaque-cursor-2");
      assertThat(rows.getString("registry_cursor")).isNull();
      assertThat(rows.getString("storage_cursor")).isEqualTo("opaque-cursor-2");
+     assertThat(rows.getBoolean("registry_complete")).isFalse();
+     assertThat(rows.getBoolean("storage_complete")).isFalse();
      assertThat(rows.getLong("receipts")).isEqualTo(1);
      assertThat(rows.getLong("observation_count")).isEqualTo(1);assertThat(rows.getLong("observations")).isEqualTo(1);
     }
@@ -191,7 +193,7 @@ class PostgresApiProductRepositoryTest {
     null,observedAt.plusSeconds(1)).await().indefinitely();
   assertThatThrownBy(()->ledger.commitPage(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,3,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "storage-page-after-terminal","terminal-cursor",0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
+    "storage-page-after-terminal","terminal-cursor",false,0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
     .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
  }
 
