@@ -190,7 +190,8 @@ class PostgresApiProductRepositoryTest {
     tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.COMPLETED,
     null,observedAt.plusSeconds(1)).await().indefinitely();
   assertThatThrownBy(()->ledger.commitPage(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
-    runId,3,null,0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
+    runId,3,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "storage-page-after-terminal","terminal-cursor",0,List.of(),observedAt.plusSeconds(2))).await().indefinitely())
     .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
  }
 
