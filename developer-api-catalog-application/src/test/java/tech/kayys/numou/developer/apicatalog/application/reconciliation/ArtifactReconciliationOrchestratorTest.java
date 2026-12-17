@@ -89,8 +89,16 @@ class ArtifactReconciliationOrchestratorTest {
                 "storage-page-1", 100, NOW).await().indefinitely();
 
         assertThat(result.sourceComplete()).isTrue();
-        assertThat(result.runState()).isEqualTo(ArtifactReconciliationLedger.RunState.COMPLETED);
+        assertThat(result.runState()).isEqualTo(ArtifactReconciliationLedger.RunState.RUNNING);
         assertThat(ledger.lastCommit.sourceComplete()).isTrue();
+        assertThat(ledger.finishCalls.get()).isZero();
+
+        var completed = orchestrator.completeIfReady(tenant, runId, result.committedRevision(), NOW.plusSeconds(1))
+                .await().indefinitely();
+        assertThat(completed.state()).isEqualTo(ArtifactReconciliationLedger.RunState.COMPLETED);
+        assertThat(ledger.finishCalls.get()).isEqualTo(1);
+        assertThat(orchestrator.completeIfReady(tenant, runId, result.committedRevision(), NOW.plusSeconds(2))
+                .await().indefinitely().state()).isEqualTo(ArtifactReconciliationLedger.RunState.COMPLETED);
         assertThat(ledger.finishCalls.get()).isEqualTo(1);
     }
 
