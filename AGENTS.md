@@ -34,4 +34,6 @@
 - M5l-d: shared Document Storage inventory/HEAD adapter.
 - M5l-e: tenant-scoped registry keyset inventory and membership query.
 - M5l-f: independent source cursors and immutable page receipts with payload-digest replay protection.
-- Next: bounded orchestration, partial-scan handling, authenticated read/query and attributable operator actions.
+- M5l-g: one-page-per-invocation orchestration, explicit source completion, fair FULL-mode source selection, safe provider-error propagation, and explicit PARTIAL/FAILED/CANCELLED termination.
+- Every orchestration retry must reuse the original expected revision, source cursor, source and idempotency key. A fresh step uses the committed revision and returned cursor.
+- Next: authenticated run/finding read APIs, attributable operator actions, scheduling/lease ownership, and expanded concurrency/RLS tests.
