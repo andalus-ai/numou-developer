@@ -1,6 +1,6 @@
 # M5l — API artifact reconciliation
 
-**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, M5l-d shared Document Storage adapter, and M5l-e registry inventory/membership read model are implemented. End-to-end orchestration, durable page idempotency, and operator APIs remain outstanding.
+**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, M5l-d shared Document Storage adapter, M5l-e registry inventory/membership read model, and M5l-f source-specific progress/page receipts are implemented. End-to-end orchestration and operator APIs remain outstanding.
 
 ## Ownership and safety
 
@@ -33,7 +33,7 @@ All three tables enable and FORCE RLS. Observation foreign keys include the prov
 
 The application `ArtifactReconciliationLedger` port and `PostgresArtifactReconciliationLedger` implementation provide tenant-scoped run creation, optimistic revisions, atomic page progress/evidence commits, finding upserts, and append-only observations. Stale revisions and terminal writes are rejected.
 
-Ambiguous-commit retry idempotency is not implemented. Automated retry orchestration must remain disabled until a durable page/observation idempotency key exists.
+M5l-f adds source-scoped immutable page receipts. Each receipt stores a SHA-256 digest of the canonical page payload and the revision committed by that page. A replay with the same tenant/run/source/key and identical payload returns the original committed revision without adding observations or advancing counters. Reusing that key with a different payload is rejected. The receipt, selected source cursor, progress counters, finding upserts and observations are committed in one PostgreSQL transaction. Callers must reuse the exact key and payload after an ambiguous commit; generating a new key would defeat replay protection.
 
 ## M5l-d — shared Document Storage adapter
 
@@ -59,11 +59,14 @@ The adapter retains the existing `s3://api-catalog/...` artifact-reference forma
 
 Registry keyset pagination is deterministic but is not a multi-page database snapshot. Concurrent registry changes may be observed between pages; orchestration must preserve that limitation and never interpret one pass as a globally consistent snapshot.
 
+## M5l-f — independent source cursors and durable page receipts
+
+Migration V7 adds independent `registry_cursor` and `storage_cursor` fields plus an RLS-protected, append-only page receipt table. Page receipts are unique by tenant, run, source and idempotency key. The adapter hashes the complete bounded page payload, checks for an existing receipt before checking the optimistic revision, and returns the original committed revision for an exact replay. A payload mismatch under an existing key is rejected. Source cursor advancement, page counters, finding upserts, append-only observations and receipt insertion share one transaction. The older `continuation_cursor` remains as a last-page compatibility/diagnostic field and must not be used as the source of truth for FULL scans.
+
 ## Remaining work
 
-1. Add durable page/observation idempotency and explicit source-specific cursors to the run ledger.
-2. Build bounded orchestration over independent registry and storage cursors, including accurate PARTIAL/FAILED handling.
-3. Add authenticated read/query endpoints and attributable finding acknowledgement/resolution.
-4. Extend Testcontainers coverage for concurrent starts, cursor resume, partial scans, RLS and operator resolution.
+1. Build bounded orchestration over independent registry and storage cursors, including accurate PARTIAL/FAILED handling and exact-key resume after ambiguous commits.
+2. Add authenticated read/query endpoints and attributable finding acknowledgement/resolution.
+3. Extend Testcontainers coverage for concurrent source commits, cursor resume, partial scans, RLS and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
