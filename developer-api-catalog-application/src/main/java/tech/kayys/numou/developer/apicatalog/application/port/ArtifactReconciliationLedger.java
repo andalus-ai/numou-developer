@@ -51,7 +51,7 @@ public interface ArtifactReconciliationLedger {
      * appending duplicate observations; reusing the key for different evidence is rejected.
      */
     record PageCommit(UUID runId, long expectedRevision, PageSource source, String idempotencyKey,
-                      String continuationCursor, boolean sourceComplete, long objectsInspected,
+                      String sourceCursor, String continuationCursor, boolean sourceComplete, long objectsInspected,
                       Collection<ArtifactReconciliationFinding> findings, Instant observedAt) {
         public PageCommit {
             if (runId == null || expectedRevision < 1 || source == null
@@ -60,8 +60,9 @@ public interface ArtifactReconciliationLedger {
                 throw new IllegalArgumentException("Invalid reconciliation page commit");
             }
             findings = List.copyOf(findings);
-            if (continuationCursor != null && continuationCursor.length() > 8192) {
-                throw new IllegalArgumentException("Continuation cursor exceeds maximum length");
+            if ((sourceCursor != null && sourceCursor.length() > 8192)
+                    || (continuationCursor != null && continuationCursor.length() > 8192)) {
+                throw new IllegalArgumentException("Reconciliation cursor exceeds maximum length");
             }
             if (sourceComplete && continuationCursor != null) {
                 throw new IllegalArgumentException("A completed source page cannot retain a continuation cursor");
