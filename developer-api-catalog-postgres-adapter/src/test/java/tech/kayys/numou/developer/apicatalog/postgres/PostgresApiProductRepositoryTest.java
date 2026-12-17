@@ -150,6 +150,10 @@ class PostgresApiProductRepositoryTest {
     "storage-page-0001","opaque-cursor-2",false,1,List.of(finding),observedAt);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
+  var snapshot=ledger.find(tenant,runId).await().indefinitely();
+  assertThat(snapshot.revision()).isEqualTo(2L);
+  assertThat(snapshot.storageCursor()).isEqualTo("opaque-cursor-2");
+  assertThat(snapshot.storageComplete()).isFalse();
   var changedPayload=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,2,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
     "storage-page-0001","different-cursor",false,1,List.of(),observedAt);
