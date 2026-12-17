@@ -6,6 +6,8 @@ import jakarta.inject.Inject;
 import tech.kayys.numou.developer.apicatalog.application.command.*;
 import tech.kayys.numou.developer.apicatalog.application.port.*;
 import tech.kayys.numou.developer.apicatalog.application.query.*;
+import tech.kayys.numou.developer.apicatalog.application.reconciliation.ArtifactReconciliationComparator;
+import tech.kayys.numou.developer.apicatalog.application.reconciliation.ArtifactReconciliationOrchestrator;
 import tech.kayys.numou.foundation.application.context.ExecutionContextProvider;
 import tech.kayys.numou.foundation.application.event.EventPublisher;
 import tech.kayys.numou.foundation.application.transaction.UnitOfWork;
@@ -21,6 +23,15 @@ public class ApiCatalogHandlerProducers {
     @Inject ApiSpecificationValidationPort specificationValidation;
     @Inject ApiSpecificationArtifactStore specificationArtifacts;
     @Inject ApiArtifactGovernanceRepository artifactGovernance;
+    @Inject ApiArtifactRegistryInventory artifactRegistryInventory;
+    @Inject ApiArtifactStorageInventory artifactStorageInventory;
+    @Inject ArtifactReconciliationLedger reconciliationLedger;
+
+    @Produces @ApplicationScoped
+    ArtifactReconciliationOrchestrator artifactReconciliationOrchestrator() {
+        return new ArtifactReconciliationOrchestrator(artifactRegistryInventory, artifactStorageInventory,
+                reconciliationLedger, new ArtifactReconciliationComparator());
+    }
 
     @Produces @ApplicationScoped
     CreateApiProductCommandHandler createProduct() {

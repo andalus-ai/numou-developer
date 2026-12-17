@@ -55,6 +55,35 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     }
 
     @Override
+    public Uni<RunSnapshot> find(TenantId tenant, UUID runId) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(runId, "runId");
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT run_id, scan_mode, state, revision, registry_cursor, storage_cursor,
+                           registry_complete, storage_complete, last_page_source,
+                           pages_inspected, objects_inspected
+                      FROM developer_api_artifact_reconciliation_runs
+                     WHERE provider_tenant_id=? AND run_id=?
+                    """)) {
+                statement.setObject(1, tenant.value());
+                statement.setObject(2, runId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) return null;
+                    String lastSource = rows.getString("last_page_source");
+                    return new RunSnapshot(rows.getObject("run_id", UUID.class),
+                            ScanMode.valueOf(rows.getString("scan_mode")),
+                            RunState.valueOf(rows.getString("state")), rows.getLong("revision"),
+                            rows.getString("registry_cursor"), rows.getString("storage_cursor"),
+                            rows.getBoolean("registry_complete"), rows.getBoolean("storage_complete"),
+                            lastSource == null ? null : PageSource.valueOf(lastSource),
+                            rows.getLong("pages_inspected"), rows.getLong("objects_inspected"));
+                }
+            }
+        }).onItem().ifNull().failWith(() -> new IllegalArgumentException("Reconciliation run was not found"));
+    }
+
+    @Override
     public Uni<Long> commitPage(TenantId tenant, PageCommit page) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(page, "page");
@@ -112,6 +141,9 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                    SET continuation_cursor=?,
                        registry_cursor=CASE WHEN ?='REGISTRY' THEN ? ELSE registry_cursor END,
                        storage_cursor=CASE WHEN ?='STORAGE' THEN ? ELSE storage_cursor END,
+                       registry_complete=CASE WHEN ?='REGISTRY' THEN ? ELSE registry_complete END,
+                       storage_complete=CASE WHEN ?='STORAGE' THEN ? ELSE storage_complete END,
+                       last_page_source=?,
                        pages_inspected=pages_inspected+1,
                        objects_inspected=objects_inspected+?, revision=revision+1
                  WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
@@ -122,10 +154,15 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
             statement.setString(3, page.continuationCursor());
             statement.setString(4, page.source().name());
             statement.setString(5, page.continuationCursor());
-            statement.setLong(6, page.objectsInspected());
-            statement.setObject(7, tenant.value());
-            statement.setObject(8, page.runId());
-            statement.setLong(9, page.expectedRevision());
+            statement.setString(6, page.source().name());
+            statement.setBoolean(7, page.sourceComplete());
+            statement.setString(8, page.source().name());
+            statement.setBoolean(9, page.sourceComplete());
+            statement.setString(10, page.source().name());
+            statement.setLong(11, page.objectsInspected());
+            statement.setObject(12, tenant.value());
+            statement.setObject(13, page.runId());
+            statement.setLong(14, page.expectedRevision());
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new PostgresApiProductRepository.OptimisticLockException(
@@ -158,23 +195,45 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     }
 
     private static String payloadDigest(PageCommit page) {
-        StringBuilder canonical = new StringBuilder()
-                .append(page.runId()).append('|').append(page.source()).append('|')
-                .append(page.continuationCursor()).append('|').append(page.objectsInspected())
-                .append('|').append(page.observedAt());
+        StringBuilder canonical = new StringBuilder();
+        appendCanonical(canonical, page.runId());
+        appendCanonical(canonical, page.source());
+        appendCanonical(canonical, page.sourceCursor());
+        appendCanonical(canonical, page.continuationCursor());
+        appendCanonical(canonical, page.sourceComplete());
+        appendCanonical(canonical, page.objectsInspected());
+        appendCanonical(canonical, page.observedAt());
+        appendCanonical(canonical, page.findings().size());
         page.findings().stream().sorted(Comparator.comparing(ArtifactReconciliationFinding::findingKey))
-                .forEach(f -> canonical.append('|').append(f.findingKey()).append('|').append(f.findingType())
-                        .append('|').append(f.productId()).append('|').append(f.apiVersion())
-                        .append('|').append(f.artifactReference()).append('|').append(f.expectedSha256())
-                        .append('|').append(f.observedSha256()).append('|').append(f.expectedContentLength())
-                        .append('|').append(f.observedContentLength()).append('|').append(f.observedContentType())
-                        .append('|').append(f.observedLastModified()));
+                .forEach(f -> {
+                    appendCanonical(canonical, f.findingKey());
+                    appendCanonical(canonical, f.findingType());
+                    appendCanonical(canonical, f.productId());
+                    appendCanonical(canonical, f.apiVersion());
+                    appendCanonical(canonical, f.artifactReference());
+                    appendCanonical(canonical, f.expectedSha256());
+                    appendCanonical(canonical, f.observedSha256());
+                    appendCanonical(canonical, f.expectedContentLength());
+                    appendCanonical(canonical, f.observedContentLength());
+                    appendCanonical(canonical, f.observedContentType());
+                    appendCanonical(canonical, f.observedLastModified());
+                });
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(canonical.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
+    }
+
+    /** Length-prefixed canonical fields prevent delimiter and null-value ambiguity. */
+    private static void appendCanonical(StringBuilder target, Object value) {
+        if (value == null) {
+            target.append("-1:");
+            return;
+        }
+        String encoded = value.toString();
+        target.append(encoded.length()).append(':').append(encoded);
     }
 
     private static UUID upsertFinding(java.sql.Connection connection, TenantId tenant,

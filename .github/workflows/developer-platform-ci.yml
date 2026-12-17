@@ -29,6 +29,27 @@ jobs:
           ref: b19bd0219cf0aaa13e460c790fc1ba696bf96378
           path: numu
 
+      - name: Checkout Numou Security contracts
+        uses: actions/checkout@v4
+        with:
+          repository: andalus-ai/numou-security
+          ref: a1a51bcb5baab1e208cbcf2c9c86c67c79d4af66
+          path: numou-security
+
+      - name: Checkout Numou Identity capability
+        uses: actions/checkout@v4
+        with:
+          repository: andalus-ai/numou-identity
+          ref: 1bba3e332356bd15cd3a531c1c640210efdc1966
+          path: numou-identity
+
+      - name: Checkout Numou Document capability
+        uses: actions/checkout@v4
+        with:
+          repository: andalus-ai/numou-document
+          ref: db2882358ccfc335a46a0a289e265af15994df5a
+          path: numou-document
+
       - name: Set up JDK 21
         uses: actions/setup-java@v5
         with:
@@ -44,6 +65,15 @@ jobs:
 
       - name: Build and install shared Foundation contracts
         run: mvn -B -ntp -f numu/core/foundation/pom.xml install
+
+      - name: Install shared Security SPI required by Identity
+        run: mvn -B -ntp -f numou-security/pom.xml -pl security-spi -am install -DskipTests
+
+      - name: Install shared Identity application contract
+        run: mvn -B -ntp -f numou-identity/pom.xml -pl numou-identity-application -am install -DskipTests
+
+      - name: Install shared Document Storage SPI
+        run: mvn -B -ntp -f numou-document/documents/pom.xml -pl numou-document-storage-spi -am install -DskipTests
 
       - name: Verify all Developer Platform modules
         run: mvn -B -ntp -f pom.xml verify
