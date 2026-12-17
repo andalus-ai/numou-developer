@@ -1,7 +1,6 @@
 package tech.kayys.numou.developer.apicatalog.application.reconciliation;
 
 import io.smallrye.mutiny.Uni;
-import jakarta.enterprise.context.ApplicationScoped;
 import tech.kayys.numou.developer.apicatalog.application.port.ApiArtifactRegistryInventory;
 import tech.kayys.numou.developer.apicatalog.application.port.ApiArtifactStorageInventory;
 import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger;
@@ -25,7 +24,6 @@ import java.util.UUID;
  * expected run revision, source cursor and stable idempotency key, and must reuse all three
  * after an ambiguous commit. Provider failures propagate and never become missing-object findings.
  */
-@ApplicationScoped
 public final class ArtifactReconciliationOrchestrator {
     public static final int MAX_PAGE_SIZE = 1000;
 
