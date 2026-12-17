@@ -191,8 +191,11 @@ public final class ArtifactReconciliationOrchestrator {
 
     private Uni<PageCommit> registryPage(TenantId tenant, UUID runId, String cursor, int pageSize,
             long revision, String idempotencyKey, Instant observedAt) {
-        return registry.inventory(tenant, pageSize, cursor).flatMap(page ->
-                headSequentially(tenant, page.artifacts(), 0, new HashMap<>()).map(heads -> {
+        return registry.inventory(tenant, pageSize, cursor).flatMap(page -> {
+            if (page.artifacts().size() > pageSize) {
+                return Uni.createFrom().failure(new IllegalStateException("Registry inventory exceeded the requested page size"));
+            }
+            return headSequentially(tenant, page.artifacts(), 0, new HashMap<>()).map(heads -> {
                     List<ArtifactReconciliationFinding> findings = comparator.compare(tenant.value(),
                             page.artifacts(), heads, List.of(), java.util.Set.of());
                     return new PageCommit(runId, revision, PageSource.REGISTRY, idempotencyKey,
@@ -214,6 +217,9 @@ public final class ArtifactReconciliationOrchestrator {
     private Uni<PageCommit> storagePage(TenantId tenant, UUID runId, String cursor, int pageSize,
             long revision, String idempotencyKey, Instant observedAt) {
         return storage.inventory(tenant, pageSize, cursor).flatMap(page -> {
+            if (page.objects().size() > pageSize) {
+                return Uni.createFrom().failure(new IllegalStateException("Storage inventory exceeded the requested page size"));
+            }
             List<String> references = page.objects().stream().map(StorageArtifactEntry::artifactReference).toList();
             return registry.findRegisteredReferences(tenant, references).map(registered -> {
                 List<ArtifactReconciliationFinding> findings = comparator.compare(tenant.value(),
