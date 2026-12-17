@@ -195,24 +195,45 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     }
 
     private static String payloadDigest(PageCommit page) {
-        StringBuilder canonical = new StringBuilder()
-                .append(page.runId()).append('|').append(page.source()).append('|')
-                .append(page.sourceCursor()).append('|').append(page.continuationCursor()).append('|')
-                .append(page.sourceComplete()).append('|').append(page.objectsInspected())
-                .append('|').append(page.observedAt());
+        StringBuilder canonical = new StringBuilder();
+        appendCanonical(canonical, page.runId());
+        appendCanonical(canonical, page.source());
+        appendCanonical(canonical, page.sourceCursor());
+        appendCanonical(canonical, page.continuationCursor());
+        appendCanonical(canonical, page.sourceComplete());
+        appendCanonical(canonical, page.objectsInspected());
+        appendCanonical(canonical, page.observedAt());
+        appendCanonical(canonical, page.findings().size());
         page.findings().stream().sorted(Comparator.comparing(ArtifactReconciliationFinding::findingKey))
-                .forEach(f -> canonical.append('|').append(f.findingKey()).append('|').append(f.findingType())
-                        .append('|').append(f.productId()).append('|').append(f.apiVersion())
-                        .append('|').append(f.artifactReference()).append('|').append(f.expectedSha256())
-                        .append('|').append(f.observedSha256()).append('|').append(f.expectedContentLength())
-                        .append('|').append(f.observedContentLength()).append('|').append(f.observedContentType())
-                        .append('|').append(f.observedLastModified()));
+                .forEach(f -> {
+                    appendCanonical(canonical, f.findingKey());
+                    appendCanonical(canonical, f.findingType());
+                    appendCanonical(canonical, f.productId());
+                    appendCanonical(canonical, f.apiVersion());
+                    appendCanonical(canonical, f.artifactReference());
+                    appendCanonical(canonical, f.expectedSha256());
+                    appendCanonical(canonical, f.observedSha256());
+                    appendCanonical(canonical, f.expectedContentLength());
+                    appendCanonical(canonical, f.observedContentLength());
+                    appendCanonical(canonical, f.observedContentType());
+                    appendCanonical(canonical, f.observedLastModified());
+                });
         try {
             return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
                     .digest(canonical.toString().getBytes(StandardCharsets.UTF_8)));
         } catch (NoSuchAlgorithmException impossible) {
             throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
+    }
+
+    /** Length-prefixed canonical fields prevent delimiter and null-value ambiguity. */
+    private static void appendCanonical(StringBuilder target, Object value) {
+        if (value == null) {
+            target.append("-1:");
+            return;
+        }
+        String encoded = value.toString();
+        target.append(encoded.length()).append(':').append(encoded);
     }
 
     private static UUID upsertFinding(java.sql.Connection connection, TenantId tenant,
