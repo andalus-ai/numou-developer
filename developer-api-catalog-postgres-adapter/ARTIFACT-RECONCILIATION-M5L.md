@@ -63,10 +63,18 @@ Registry keyset pagination is deterministic but is not a multi-page database sna
 
 Migration V7 adds independent `registry_cursor` and `storage_cursor` fields plus an RLS-protected, append-only page receipt table. Page receipts are unique by tenant, run, source and idempotency key. The adapter hashes the complete bounded page payload, checks for an existing receipt before checking the optimistic revision, and returns the original committed revision for an exact replay. A payload mismatch under an existing key is rejected. Source cursor advancement, page counters, finding upserts, append-only observations and receipt insertion share one transaction. The older `continuation_cursor` remains as a last-page compatibility/diagnostic field and must not be used as the source of truth for FULL scans.
 
+## M5l-g — bounded page orchestration
+
+Migration V8 adds explicit `registry_complete` and `storage_complete` flags plus `last_page_source`. A terminal page is committed with a null next cursor and its source-complete flag in the same transaction as its page receipt and evidence. This avoids confusing an initial null cursor with an exhausted source. `ArtifactReconciliationLedger.find` returns the current run snapshot, including both cursors, completion flags and revision.
+
+`ArtifactReconciliationOrchestrator.processNextPage` performs exactly one bounded source page per call. The caller supplies the source, expected revision, cursor and stable idempotency key. For registry pages it performs sequential per-reference storage HEAD calls; for storage pages it performs one tenant-scoped registry membership lookup. Findings and cursor progress are committed only after all provider calls for that page succeed. A provider exception propagates and leaves the run cursor, counters and evidence unchanged; it is never converted into an `OBJECT_MISSING` finding. Exact ambiguous-commit retries must reuse the original expected revision, cursor, source and key so the ledger receipt can replay before optimistic revision checks. The next page uses the committed revision and returned source cursor.
+
+For FULL scans, `nextSource` alternates registry and storage pages using `last_page_source`, while allowing a completed source to be skipped. A run is marked COMPLETED only when every source required by its scan mode is explicitly complete. `terminate` supports deliberate PARTIAL, FAILED and CANCELLED outcomes; PARTIAL is rejected unless at least one page has committed. Provider failures are surfaced to the caller rather than silently terminalizing a run, allowing an operator/scheduler to retry or explicitly end the run as PARTIAL.
+
 ## Remaining work
 
-1. Build bounded orchestration over independent registry and storage cursors, including accurate PARTIAL/FAILED handling and exact-key resume after ambiguous commits.
-2. Add authenticated read/query endpoints and attributable finding acknowledgement/resolution.
-3. Extend Testcontainers coverage for concurrent source commits, cursor resume, partial scans, RLS and operator resolution.
+1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
+2. Add scheduling/lease ownership and operational retry policy around caller-held page tokens.
+3. Extend Testcontainers coverage for concurrent source commits, exact replay after ambiguous commit, cursor resume, partial scans, RLS and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
