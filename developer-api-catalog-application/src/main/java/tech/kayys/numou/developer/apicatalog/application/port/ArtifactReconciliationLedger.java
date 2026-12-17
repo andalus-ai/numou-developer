@@ -13,6 +13,7 @@ import java.util.UUID;
 public interface ArtifactReconciliationLedger {
     enum ScanMode { REGISTRY_TO_STORAGE, STORAGE_TO_REGISTRY, FULL }
     enum RunState { RUNNING, COMPLETED, PARTIAL, FAILED, CANCELLED }
+    enum PageSource { REGISTRY, STORAGE }
 
     record RunStart(UUID runId, ScanMode scanMode, String actorReference,
                     String correlationId, Instant startedAt) {
@@ -25,12 +26,18 @@ public interface ArtifactReconciliationLedger {
         }
     }
 
-    record PageCommit(UUID runId, long expectedRevision, String continuationCursor,
-                      long objectsInspected, Collection<ArtifactReconciliationFinding> findings,
-                      Instant observedAt) {
+    /**
+     * A page is identified by a caller-generated stable key scoped to one run and source.
+     * Replaying the same key and payload returns the original committed revision without
+     * appending duplicate observations; reusing the key for different evidence is rejected.
+     */
+    record PageCommit(UUID runId, long expectedRevision, PageSource source, String idempotencyKey,
+                      String continuationCursor, long objectsInspected,
+                      Collection<ArtifactReconciliationFinding> findings, Instant observedAt) {
         public PageCommit {
-            if (runId == null || expectedRevision < 1 || objectsInspected < 0
-                    || findings == null || findings.size() > 1000 || observedAt == null) {
+            if (runId == null || expectedRevision < 1 || source == null
+                    || idempotencyKey == null || idempotencyKey.isBlank() || idempotencyKey.length() > 160
+                    || objectsInspected < 0 || findings == null || findings.size() > 1000 || observedAt == null) {
                 throw new IllegalArgumentException("Invalid reconciliation page commit");
             }
             findings = List.copyOf(findings);
@@ -41,9 +48,8 @@ public interface ArtifactReconciliationLedger {
     }
 
     Uni<Void> start(TenantId tenant, RunStart run);
-    /** Atomically advances run progress and appends every finding observation for this page. */
+    /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
     Uni<Long> commitPage(TenantId tenant, PageCommit page);
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
                      String failureCode, Instant completedAt);
-
 }
