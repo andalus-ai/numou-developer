@@ -84,9 +84,10 @@ class ArtifactReconciliationOrchestratorTest {
         var orchestrator = new ArtifactReconciliationOrchestrator(registry, storage, ledger,
                 new ArtifactReconciliationComparator());
 
-        var result = orchestrator.processNextPage(tenant, runId,
+        var prepared = orchestrator.prepareNextPage(tenant, runId,
                 ArtifactReconciliationLedger.PageSource.STORAGE, 1, null,
                 "storage-page-1", 100, NOW).await().indefinitely();
+        var result = orchestrator.commitPreparedPage(tenant, prepared).await().indefinitely();
 
         assertThat(result.sourceComplete()).isTrue();
         assertThat(result.runState()).isEqualTo(ArtifactReconciliationLedger.RunState.RUNNING);
@@ -100,6 +101,12 @@ class ArtifactReconciliationOrchestratorTest {
         assertThat(orchestrator.completeIfReady(tenant, runId, result.committedRevision(), NOW.plusSeconds(2))
                 .await().indefinitely().state()).isEqualTo(ArtifactReconciliationLedger.RunState.COMPLETED);
         assertThat(ledger.finishCalls.get()).isEqualTo(1);
+
+        var replay = orchestrator.commitPreparedPage(tenant, prepared).await().indefinitely();
+        assertThat(replay.committedRevision()).isEqualTo(result.committedRevision());
+        assertThat(replay.runState()).isEqualTo(ArtifactReconciliationLedger.RunState.COMPLETED);
+        assertThat(replay.pagesInspected()).isEqualTo(1);
+        assertThat(ledger.commitCalls.get()).isEqualTo(1);
     }
 
     @Test
@@ -152,6 +159,7 @@ class ArtifactReconciliationOrchestratorTest {
         private PageCommit lastCommit;
         private final AtomicInteger commitCalls = new AtomicInteger();
         private final AtomicInteger finishCalls = new AtomicInteger();
+        private final Map<String, Long> receipts = new java.util.HashMap<>();
         FakeLedger(UUID runId, ScanMode mode) {
             snapshot = new RunSnapshot(runId, mode, RunState.RUNNING, 1,
                     null, null, false, false, null, 0, 0);
@@ -161,6 +169,16 @@ class ArtifactReconciliationOrchestratorTest {
             return Uni.createFrom().item(snapshot);
         }
         @Override public Uni<Long> commitPage(TenantId tenant, PageCommit page) {
+            String receiptKey = page.source() + ":" + page.idempotencyKey();
+            Long prior = receipts.get(receiptKey);
+            if (prior != null) {
+                return prior.equals(page.expectedRevision() + 1)
+                        ? Uni.createFrom().item(prior)
+                        : Uni.createFrom().failure(new IllegalArgumentException("receipt payload mismatch"));
+            }
+            if (snapshot.state() != RunState.RUNNING || snapshot.revision() != page.expectedRevision()) {
+                return Uni.createFrom().failure(new IllegalStateException("optimistic revision conflict"));
+            }
             commitCalls.incrementAndGet();
             lastCommit = page;
             snapshot = new RunSnapshot(snapshot.runId(), snapshot.scanMode(), snapshot.state(),
@@ -171,6 +189,7 @@ class ArtifactReconciliationOrchestratorTest {
                     page.source() == PageSource.STORAGE ? page.sourceComplete() : snapshot.storageComplete(),
                     page.source(), snapshot.pagesInspected() + 1,
                     snapshot.objectsInspected() + page.objectsInspected());
+            receipts.put(receiptKey, snapshot.revision());
             return Uni.createFrom().item(snapshot.revision());
         }
         @Override public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision,
