@@ -7,15 +7,20 @@ import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconcilia
 import tech.kayys.numou.developer.apicatalog.application.reconciliation.ArtifactReconciliationFinding;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
+import java.util.Comparator;
+import java.util.HexFormat;
 import java.util.Objects;
 import java.util.UUID;
 
-/** Tenant-scoped PostgreSQL ledger; page evidence and cursor advancement share one transaction. */
+/** Tenant-scoped PostgreSQL ledger; source progress, evidence and idempotency receipt commit atomically. */
 @ApplicationScoped
 public final class PostgresArtifactReconciliationLedger implements ArtifactReconciliationLedger {
     private final ApiCatalogJdbcTransactionManager transactions;
@@ -63,31 +68,64 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                 return Uni.createFrom().failure(new IllegalArgumentException("Invalid reconciliation finding"));
             }
         }
+        final String payloadDigest = payloadDigest(page);
 
         return transactions.execute(() -> transactions.withTenant(tenant, connection -> {
+            Long replayedRevision = findReceipt(connection, tenant, page, payloadDigest);
+            if (replayedRevision != null) return replayedRevision;
+
             long nextRevision = advanceRun(connection, tenant, page);
             for (ArtifactReconciliationFinding finding : page.findings()) {
                 UUID findingId = upsertFinding(connection, tenant, finding, page.observedAt());
                 appendObservation(connection, tenant, page.runId(), findingId, finding, page.observedAt());
             }
+            insertReceipt(connection, tenant, page, payloadDigest, nextRevision);
             return nextRevision;
         }));
+    }
+
+    private static Long findReceipt(java.sql.Connection connection, TenantId tenant,
+                                    PageCommit page, String payloadDigest) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                SELECT payload_sha256, committed_revision
+                  FROM developer_api_artifact_reconciliation_page_receipts
+                 WHERE provider_tenant_id=? AND run_id=? AND source=? AND idempotency_key=?
+                """)) {
+            statement.setObject(1, tenant.value());
+            statement.setObject(2, page.runId());
+            statement.setString(3, page.source().name());
+            statement.setString(4, page.idempotencyKey());
+            try (ResultSet rows = statement.executeQuery()) {
+                if (!rows.next()) return null;
+                if (!payloadDigest.equals(rows.getString("payload_sha256"))) {
+                    throw new IllegalArgumentException("Idempotency key was already used for different page evidence");
+                }
+                return rows.getLong("committed_revision");
+            }
+        }
     }
 
     private static long advanceRun(java.sql.Connection connection, TenantId tenant, PageCommit page)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 UPDATE developer_api_artifact_reconciliation_runs
-                   SET continuation_cursor=?, pages_inspected=pages_inspected+1,
+                   SET continuation_cursor=?,
+                       registry_cursor=CASE WHEN ?='REGISTRY' THEN ? ELSE registry_cursor END,
+                       storage_cursor=CASE WHEN ?='STORAGE' THEN ? ELSE storage_cursor END,
+                       pages_inspected=pages_inspected+1,
                        objects_inspected=objects_inspected+?, revision=revision+1
                  WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
                  RETURNING revision
                 """)) {
             statement.setString(1, page.continuationCursor());
-            statement.setLong(2, page.objectsInspected());
-            statement.setObject(3, tenant.value());
-            statement.setObject(4, page.runId());
-            statement.setLong(5, page.expectedRevision());
+            statement.setString(2, page.source().name());
+            statement.setString(3, page.continuationCursor());
+            statement.setString(4, page.source().name());
+            statement.setString(5, page.continuationCursor());
+            statement.setLong(6, page.objectsInspected());
+            statement.setObject(7, tenant.value());
+            statement.setObject(8, page.runId());
+            statement.setLong(9, page.expectedRevision());
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new PostgresApiProductRepository.OptimisticLockException(
@@ -95,6 +133,47 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                 }
                 return rows.getLong(1);
             }
+        }
+    }
+
+    private static void insertReceipt(java.sql.Connection connection, TenantId tenant, PageCommit page,
+                                      String payloadDigest, long committedRevision) throws SQLException {
+        try (PreparedStatement statement = connection.prepareStatement("""
+                INSERT INTO developer_api_artifact_reconciliation_page_receipts
+                    (provider_tenant_id, run_id, source, idempotency_key, payload_sha256,
+                     committed_revision, objects_inspected, finding_count, committed_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """)) {
+            statement.setObject(1, tenant.value());
+            statement.setObject(2, page.runId());
+            statement.setString(3, page.source().name());
+            statement.setString(4, page.idempotencyKey());
+            statement.setString(5, payloadDigest);
+            statement.setLong(6, committedRevision);
+            statement.setLong(7, page.objectsInspected());
+            statement.setInt(8, page.findings().size());
+            statement.setTimestamp(9, Timestamp.from(page.observedAt()));
+            statement.executeUpdate();
+        }
+    }
+
+    private static String payloadDigest(PageCommit page) {
+        StringBuilder canonical = new StringBuilder()
+                .append(page.runId()).append('|').append(page.source()).append('|')
+                .append(page.continuationCursor()).append('|').append(page.objectsInspected())
+                .append('|').append(page.observedAt());
+        page.findings().stream().sorted(Comparator.comparing(ArtifactReconciliationFinding::findingKey))
+                .forEach(f -> canonical.append('|').append(f.findingKey()).append('|').append(f.findingType())
+                        .append('|').append(f.productId()).append('|').append(f.apiVersion())
+                        .append('|').append(f.artifactReference()).append('|').append(f.expectedSha256())
+                        .append('|').append(f.observedSha256()).append('|').append(f.expectedContentLength())
+                        .append('|').append(f.observedContentLength()).append('|').append(f.observedContentType())
+                        .append('|').append(f.observedLastModified()));
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(canonical.toString().getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new IllegalStateException("SHA-256 is unavailable", impossible);
         }
     }
 
