@@ -24,6 +24,30 @@ class ArtifactReconciliationOrchestratorTest {
     private static final String DIGEST = "a".repeat(64);
 
     @Test
+    void fullScanAlternatesIndependentSourcesAndStopsWhenBothAreComplete() {
+        UUID runId = UUID.randomUUID();
+        var first = new ArtifactReconciliationLedger.RunSnapshot(runId,
+                ArtifactReconciliationLedger.ScanMode.FULL, ArtifactReconciliationLedger.RunState.RUNNING,
+                1, null, null, false, false, null, 0, 0);
+        var afterRegistry = new ArtifactReconciliationLedger.RunSnapshot(runId,
+                ArtifactReconciliationLedger.ScanMode.FULL, ArtifactReconciliationLedger.RunState.RUNNING,
+                2, "r-next", null, false, false, ArtifactReconciliationLedger.PageSource.REGISTRY, 1, 1);
+        var registryDone = new ArtifactReconciliationLedger.RunSnapshot(runId,
+                ArtifactReconciliationLedger.ScanMode.FULL, ArtifactReconciliationLedger.RunState.RUNNING,
+                3, null, null, true, false, ArtifactReconciliationLedger.PageSource.REGISTRY, 2, 2);
+        var allDone = new ArtifactReconciliationLedger.RunSnapshot(runId,
+                ArtifactReconciliationLedger.ScanMode.FULL, ArtifactReconciliationLedger.RunState.RUNNING,
+                4, null, null, true, true, ArtifactReconciliationLedger.PageSource.STORAGE, 3, 3);
+        var orchestrator = new ArtifactReconciliationOrchestrator(new FakeRegistry(
+                new ApiArtifactRegistryInventory.Page(List.of(), null)), new FakeStorage(),
+                new FakeLedger(runId, ArtifactReconciliationLedger.ScanMode.FULL), new ArtifactReconciliationComparator());
+        assertThat(orchestrator.nextSource(first)).isEqualTo(ArtifactReconciliationLedger.PageSource.REGISTRY);
+        assertThat(orchestrator.nextSource(afterRegistry)).isEqualTo(ArtifactReconciliationLedger.PageSource.STORAGE);
+        assertThat(orchestrator.nextSource(registryDone)).isEqualTo(ArtifactReconciliationLedger.PageSource.STORAGE);
+        assertThat(orchestrator.nextSource(allDone)).isNull();
+    }
+
+    @Test
     void commitsOneBoundedRegistryPageAndFinishesOnlyAfterSourceExhaustion() {
         TenantId tenant = TenantId.generate();
         UUID runId = UUID.randomUUID();
