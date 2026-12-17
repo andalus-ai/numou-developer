@@ -63,6 +63,19 @@ public final class ArtifactReconciliationOrchestrator {
     public Uni<StepResult> processNextPage(TenantId tenant, UUID runId, PageSource source,
             long expectedRevision, String sourceCursor, String idempotencyKey,
             int pageSize, Instant observedAt) {
+        return prepareNextPage(tenant, runId, source, expectedRevision, sourceCursor,
+                idempotencyKey, pageSize, observedAt)
+                .flatMap(page -> commitPreparedPage(tenant, page));
+    }
+
+    /**
+     * Reads and compares one page without committing it. A caller that needs crash-safe
+     * ambiguous-commit recovery should durably retain this immutable PageCommit before
+     * calling commitPreparedPage.
+     */
+    public Uni<PageCommit> prepareNextPage(TenantId tenant, UUID runId, PageSource source,
+            long expectedRevision, String sourceCursor, String idempotencyKey,
+            int pageSize, Instant observedAt) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(runId, "runId");
         Objects.requireNonNull(source, "source");
@@ -75,41 +88,64 @@ public final class ArtifactReconciliationOrchestrator {
         }
 
         return ledger.find(tenant, runId).flatMap(snapshot -> {
-            // A stale expected revision is allowed to reach the ledger receipt lookup even
-            // after terminalization. Exact committed pages replay; unreceipted stale pages
-            // still fail the ledger's state/revision compare-and-set.
-            if (snapshot.state() != RunState.RUNNING && expectedRevision >= snapshot.revision()) {
-                return Uni.createFrom().failure(new IllegalStateException("Reconciliation run is not RUNNING"));
+            if (snapshot.state() != RunState.RUNNING || snapshot.revision() != expectedRevision) {
+                return Uni.createFrom().failure(new IllegalStateException("Run state or revision changed; reload before preparing a page"));
             }
             if (!supports(snapshot.scanMode(), source)) {
                 return Uni.createFrom().failure(new IllegalArgumentException("Page source is not enabled for this scan mode"));
             }
-            if (expectedRevision > snapshot.revision()) {
+            String persistedCursor = source == PageSource.REGISTRY
+                    ? snapshot.registryCursor() : snapshot.storageCursor();
+            boolean complete = source == PageSource.REGISTRY
+                    ? snapshot.registryComplete() : snapshot.storageComplete();
+            if (!Objects.equals(sourceCursor, persistedCursor)) {
+                return Uni.createFrom().failure(new IllegalArgumentException("Source cursor does not match persisted progress"));
+            }
+            if (complete) {
+                return Uni.createFrom().failure(new IllegalStateException("Reconciliation source is already complete"));
+            }
+            return source == PageSource.REGISTRY
+                    ? registryPage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt)
+                    : storagePage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt);
+        });
+    }
+
+    /**
+     * Commits a previously prepared page. Replaying the exact same PageCommit is safe even
+     * after another source advanced the run or the run was terminalized, because the ledger
+     * checks its durable receipt before applying the optimistic state/revision guard.
+     */
+    public Uni<StepResult> commitPreparedPage(TenantId tenant, PageCommit page) {
+        Objects.requireNonNull(tenant, "tenant");
+        Objects.requireNonNull(page, "page");
+        return ledger.find(tenant, page.runId()).flatMap(snapshot -> {
+            if (!supports(snapshot.scanMode(), page.source())) {
+                return Uni.createFrom().failure(new IllegalArgumentException("Page source is not enabled for this scan mode"));
+            }
+            if (page.expectedRevision() > snapshot.revision()) {
                 return Uni.createFrom().failure(new IllegalArgumentException("Expected revision is ahead of the persisted run"));
             }
-            if (expectedRevision == snapshot.revision()) {
-                String persistedCursor = source == PageSource.REGISTRY
+            if (page.expectedRevision() == snapshot.revision()) {
+                if (snapshot.state() != RunState.RUNNING) {
+                    return Uni.createFrom().failure(new IllegalStateException("Reconciliation run is not RUNNING"));
+                }
+                String persistedCursor = page.source() == PageSource.REGISTRY
                         ? snapshot.registryCursor() : snapshot.storageCursor();
-                boolean complete = source == PageSource.REGISTRY
+                boolean complete = page.source() == PageSource.REGISTRY
                         ? snapshot.registryComplete() : snapshot.storageComplete();
-                if (!Objects.equals(sourceCursor, persistedCursor)) {
-                    return Uni.createFrom().failure(new IllegalArgumentException("Source cursor does not match persisted progress"));
+                if (!Objects.equals(page.source() == PageSource.REGISTRY ? snapshot.registryCursor() : snapshot.storageCursor(), persistedCursor)) {
+                    return Uni.createFrom().failure(new IllegalArgumentException("Prepared page cursor is stale"));
                 }
                 if (complete) {
                     return Uni.createFrom().failure(new IllegalStateException("Reconciliation source is already complete"));
                 }
             }
-
-            Uni<PageCommit> page = source == PageSource.REGISTRY
-                    ? registryPage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt)
-                    : storagePage(tenant, runId, sourceCursor, pageSize, expectedRevision, idempotencyKey, observedAt);
-
-            return page.flatMap(commit -> ledger.commitPage(tenant, commit))
-                    .flatMap(revision -> ledger.find(tenant, runId).map(snapshot ->
-                            new StepResult(runId, source, revision,
-                                    source == PageSource.REGISTRY ? snapshot.registryCursor() : snapshot.storageCursor(),
-                                    source == PageSource.REGISTRY ? snapshot.registryComplete() : snapshot.storageComplete(),
-                                    snapshot.state(), snapshot.pagesInspected(), snapshot.objectsInspected())));
+            return ledger.commitPage(tenant, page).flatMap(revision ->
+                    ledger.find(tenant, page.runId()).map(afterCommit ->
+                            new StepResult(page.runId(), page.source(), revision,
+                                    page.source() == PageSource.REGISTRY ? afterCommit.registryCursor() : afterCommit.storageCursor(),
+                                    page.source() == PageSource.REGISTRY ? afterCommit.registryComplete() : afterCommit.storageComplete(),
+                                    afterCommit.state(), afterCommit.pagesInspected(), afterCommit.objectsInspected())));
         });
     }
 
