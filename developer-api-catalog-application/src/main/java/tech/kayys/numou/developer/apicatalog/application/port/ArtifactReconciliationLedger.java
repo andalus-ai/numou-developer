@@ -70,6 +70,9 @@ public interface ArtifactReconciliationLedger {
             if (!sourceComplete && continuationCursor == null) {
                 throw new IllegalArgumentException("A non-terminal source page must provide a continuation cursor");
             }
+            if (!sourceComplete && sourceCursor != null && sourceCursor.equals(continuationCursor)) {
+                throw new IllegalArgumentException("A non-terminal source page must advance its continuation cursor");
+            }
         }
     }
 
