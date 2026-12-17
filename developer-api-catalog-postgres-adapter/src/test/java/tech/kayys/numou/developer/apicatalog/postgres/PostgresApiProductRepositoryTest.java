@@ -43,6 +43,7 @@ class PostgresApiProductRepositoryTest {
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_products,developer_api_versions,developer_api_scopes,developer_api_artifacts TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_runs,developer_api_artifact_reconciliation_findings TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_observations TO api_catalog_runtime");
+   s.execute("GRANT SELECT,INSERT ON developer_api_artifact_reconciliation_page_receipts TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON developer_api_artifact_cleanup_audit TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT ON platform_outbox TO api_catalog_runtime");
   }
@@ -145,10 +146,15 @@ class PostgresApiProductRepositoryTest {
     null,null,"rustfs://api-specs/orders/unregistered.yaml",null,"d".repeat(64),
     null,256L,"application/yaml",observedAt);
   var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
-    runId,1,"opaque-cursor-2",1,List.of(finding),observedAt);
+    runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "storage-page-0001","opaque-cursor-2",1,List.of(finding),observedAt);
   assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
-  assertThatThrownBy(()->ledger.commitPage(tenant,page).await().indefinitely())
-    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  assertThat(ledger.commitPage(tenant,page).await().indefinitely()).isEqualTo(2L);
+  var changedPayload=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,2,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "storage-page-0001","different-cursor",1,List.of(),observedAt);
+  assertThatThrownBy(()->ledger.commitPage(tenant,changedPayload).await().indefinitely())
+    .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("different page evidence");
   try(Connection connection=runtime.getConnection()){
    connection.setAutoCommit(false);
    try(PreparedStatement context=connection.prepareStatement("SELECT set_config('numou.tenant_id',?,true)")){
@@ -156,6 +162,9 @@ class PostgresApiProductRepositoryTest {
    }
    try(PreparedStatement query=connection.prepareStatement("""
     SELECT r.revision,r.pages_inspected,r.objects_inspected,r.continuation_cursor,
+           r.registry_cursor,r.storage_cursor,
+           (SELECT count(*) FROM developer_api_artifact_reconciliation_page_receipts p
+             WHERE p.provider_tenant_id=r.provider_tenant_id AND p.run_id=r.run_id) AS receipts,
            f.observation_count,
            (SELECT count(*) FROM developer_api_artifact_reconciliation_observations o
              WHERE o.provider_tenant_id=f.provider_tenant_id AND o.finding_id=f.finding_id) AS observations
@@ -169,6 +178,9 @@ class PostgresApiProductRepositoryTest {
      assertThat(rows.next()).isTrue();assertThat(rows.getLong("revision")).isEqualTo(2);
      assertThat(rows.getLong("pages_inspected")).isEqualTo(1);assertThat(rows.getLong("objects_inspected")).isEqualTo(1);
      assertThat(rows.getString("continuation_cursor")).isEqualTo("opaque-cursor-2");
+     assertThat(rows.getString("registry_cursor")).isNull();
+     assertThat(rows.getString("storage_cursor")).isEqualTo("opaque-cursor-2");
+     assertThat(rows.getLong("receipts")).isEqualTo(1);
      assertThat(rows.getLong("observation_count")).isEqualTo(1);assertThat(rows.getLong("observations")).isEqualTo(1);
     }
    }
