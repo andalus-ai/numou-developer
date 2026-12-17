@@ -18,7 +18,9 @@
 - Registry keyset pagination is deterministic but not a multi-page snapshot. Concurrent registry changes must be surfaced as scan limitations rather than assumed stable.
 - Registry artifact content length is optional. Never invent an expected length or report a mismatch when the registry has no recorded value.
 - Persist bounded metadata only; never persist object bytes, signed URLs, credentials, raw provider responses, or tenant IDs in metric labels.
-- Do not enable automatic retry after an ambiguous page commit until durable page/observation idempotency exists.
+- Every page commit must carry a stable source-scoped idempotency key. A matching receipt and payload digest make replay safe; reusing a key for different evidence must fail.
+- Keep registry and storage cursors in separate run columns. The legacy continuation cursor is compatibility/diagnostic state only and must not drive FULL-mode orchestration.
+- Do not retry a page with a newly generated idempotency key after an ambiguous commit; replay the exact source, key, and payload.
 
 ## Build and runtime
 - Use Java 21 and the shared Numou Framework Quarkus platform version. The framework parent currently manages Quarkus 4.0.2; do not add a competing local BOM/version override unless the shared framework migration requires it.
@@ -31,4 +33,5 @@
 - M5l-c: atomic PostgreSQL page ledger.
 - M5l-d: shared Document Storage inventory/HEAD adapter.
 - M5l-e: tenant-scoped registry keyset inventory and membership query.
-- Next: durable source-specific cursors and page idempotency, orchestration, partial-scan handling, authenticated read/query and attributable operator actions.
+- M5l-f: independent source cursors and immutable page receipts with payload-digest replay protection.
+- Next: bounded orchestration, partial-scan handling, authenticated read/query and attributable operator actions.
