@@ -1,6 +1,6 @@
 # M5l — API artifact reconciliation
 
-**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, M5l-d shared Document Storage adapter, M5l-e registry inventory/membership read model, and M5l-f source-specific progress/page receipts are implemented. End-to-end orchestration and operator APIs remain outstanding.
+**Status:** M5l-a through M5l-g provide the tenant-scoped schema, bounded comparator, PostgreSQL ledger, shared Document Storage adapter, registry inventory, source-specific receipts and one-page orchestrator. M5l-i adds fenced worker leases; M5l-j adds immutable prepared-page write-ahead storage and a tenant-scoped one-page worker. Operator APIs are proposed separately in open draft PR #9 and are not included in this branch.
 
 ## Ownership and safety
 
@@ -93,8 +93,8 @@ The CI workflow now installs the checked-out shared Numou BOM before installing 
 
 ## Remaining work
 
-1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
-2. Add scheduler integration and operational retry policy around caller-held page tokens.
-3. Extend Testcontainers coverage for concurrent source commits, exact replay after ambiguous commit, cursor resume, partial scans, RLS and operator resolution.
+1. Integrate the operator API milestone from PR #9 in dependency order after its CI prerequisites are green.
+2. Add tenant-dispatcher-owned scheduling and bounded exponential retry/backoff around the one-page worker.
+3. Extend Testcontainers coverage for lease-expiry takeover, prepared-page crash recovery, concurrent source commits, partial scans, RLS and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
