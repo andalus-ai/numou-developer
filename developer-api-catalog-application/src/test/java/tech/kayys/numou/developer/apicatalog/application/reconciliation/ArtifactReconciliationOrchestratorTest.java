@@ -182,6 +182,21 @@ class ArtifactReconciliationOrchestratorTest {
             return Uni.createFrom().voidItem();
         }
 
+
+        @Override public Uni<ArtifactReconciliationLedger.WorkerLease> claimLease(TenantId tenant, UUID runId,
+                String owner, UUID fencingToken, Instant now, Instant expiresAt) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("leases not used by this test"));
+        }
+        @Override public Uni<ArtifactReconciliationLedger.WorkerLease> renewLease(TenantId tenant, UUID runId,
+                UUID fencingToken, Instant now, Instant expiresAt) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("leases not used by this test"));
+        }
+        @Override public Uni<Void> releaseLease(TenantId tenant, UUID runId, UUID fencingToken, Instant now) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("leases not used by this test"));
+        }
+        @Override public Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page) {
+            return commitPage(tenant, page);
+        }
         @Override public Uni<Long> commitPage(TenantId tenant, PageCommit page) {
             String receiptKey = page.source() + ":" + page.idempotencyKey();
             Long prior = receipts.get(receiptKey);
@@ -205,6 +220,10 @@ class ArtifactReconciliationOrchestratorTest {
                     snapshot.objectsInspected() + page.objectsInspected());
             receipts.put(receiptKey, snapshot.revision());
             return Uni.createFrom().item(snapshot.revision());
+        }
+        @Override public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision,
+                RunState terminalState, String failureCode, Instant completedAt, UUID fencingToken) {
+            return finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt);
         }
         @Override public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision,
                 RunState terminalState, String failureCode, Instant completedAt) {
