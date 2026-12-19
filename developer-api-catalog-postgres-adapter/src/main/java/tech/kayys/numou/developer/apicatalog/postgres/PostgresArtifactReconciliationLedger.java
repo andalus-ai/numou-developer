@@ -401,7 +401,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         return transactions.withTenant(tenant, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE developer_api_artifact_reconciliation_runs
-                       SET state=?, failure_code=?, completed_at=?, revision=revision+1
+                       SET state=?, failure_code=?, completed_at=?, lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
                     """)) {
                 statement.setString(1, terminalState.name());
