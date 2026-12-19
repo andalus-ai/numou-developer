@@ -97,7 +97,7 @@ public interface ArtifactReconciliationLedger {
     Uni<RunPage> listRuns(TenantId tenant, int page, int size);
     Uni<FindingPage> listFindings(TenantId tenant, UUID runId, String resolutionState, int page, int size);
     Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId, FindingDisposition disposition,
-                                      String expectedState, String actorReference, String reason, Instant occurredAt);
+                                      String actorReference, String reason, Instant occurredAt);
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
     Uni<Long> commitPage(TenantId tenant, PageCommit page);
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
