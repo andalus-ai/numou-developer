@@ -19,6 +19,7 @@ import tech.kayys.numou.foundation.application.page.PageRequest;
 import tech.kayys.numou.foundation.application.context.ExecutionContextProvider;
 import tech.kayys.numou.developer.apicatalog.application.port.ApiCatalogAuthorizationPort;
 import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger;
+import tech.kayys.numou.developer.apicatalog.application.port.ReconciliationOperationalSnapshot;
 import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.FindingDisposition;
 
 import java.net.URI;
@@ -74,6 +75,7 @@ public class ApiCatalogResource {
     @Inject ExtendApiArtifactRetentionCommandHandler extendArtifactRetention;
     @Inject GetApiArtifactGovernanceQueryHandler getArtifactGovernance;
     @Inject ArtifactReconciliationLedger reconciliationLedger;
+    @Inject ReconciliationOperationalSnapshot reconciliationOperationalSnapshot;
     @Inject ApiCatalogAuthorizationPort catalogAuthorization;
     @Inject ExecutionContextProvider executionContexts;
 
@@ -214,6 +216,16 @@ public class ApiCatalogResource {
     public record ReconciliationFindingsResponse(List<ArtifactReconciliationLedger.FindingView> items,
                                                  long total, int page, int size) { }
     public record FindingDispositionRequest(@NotBlank @Size(max = 500) String reason) { }
+
+    @GET
+    @Path("/artifact-reconciliation/operations")
+    @Operation(summary = "Get tenant-scoped reconciliation backlog, retry, lease and recovery health")
+    public Uni<ReconciliationOperationalSnapshot.Snapshot> getReconciliationOperations() {
+        var context = executionContexts.current();
+        var tenant = context.requireTenant();
+        return catalogAuthorization.requireCanRead(context, tenant)
+                .chain(() -> reconciliationOperationalSnapshot.capture(tenant, context.now()));
+    }
 
     @GET
     @Path("/artifact-reconciliation/runs")
