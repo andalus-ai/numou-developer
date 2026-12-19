@@ -12,7 +12,7 @@ import java.util.UUID;
  */
 public interface PreparedReconciliationPageStore {
     /** Idempotently stores a page; reusing its source/key with different evidence is rejected. */
-    Uni<Void> save(TenantId tenant, ArtifactReconciliationLedger.PageCommit page);
+    Uni<Void> save(TenantId tenant, UUID fencingToken, ArtifactReconciliationLedger.PageCommit page);
 
     /** Returns the oldest prepared page without a matching committed ledger receipt. */
     Uni<Optional<ArtifactReconciliationLedger.PageCommit>> findPending(TenantId tenant, UUID runId);
