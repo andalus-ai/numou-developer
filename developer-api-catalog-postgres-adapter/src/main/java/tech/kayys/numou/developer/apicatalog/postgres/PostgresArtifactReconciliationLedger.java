@@ -224,6 +224,128 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     }
 
     @Override
+    public Uni<java.util.List<ScheduledRun>> findDueRuns(TenantId tenant, Instant now, int limit) {
+        if (tenant == null || now == null || limit < 1 || limit > 50) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid due-run query"));
+        }
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT run_id, next_attempt_at, consecutive_failures
+                      FROM developer_api_artifact_reconciliation_runs
+                     WHERE provider_tenant_id=? AND state='RUNNING'
+                       AND next_attempt_at <= ?
+                       AND (lease_token IS NULL OR lease_expires_at <= clock_timestamp())
+                     ORDER BY next_attempt_at, started_at, run_id
+                     LIMIT ?
+                    """)) {
+                statement.setObject(1, tenant.value());
+                statement.setTimestamp(2, Timestamp.from(now));
+                statement.setInt(3, limit);
+                java.util.List<ScheduledRun> due = new java.util.ArrayList<>();
+                try (ResultSet rows = statement.executeQuery()) {
+                    while (rows.next()) due.add(new ScheduledRun(rows.getObject(1, UUID.class),
+                            rows.getTimestamp(2).toInstant(), rows.getInt(3)));
+                }
+                return java.util.List.copyOf(due);
+            }
+        });
+    }
+
+    @Override
+    public Uni<RetryState> findRetryState(TenantId tenant, UUID runId) {
+        if (tenant == null || runId == null) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Tenant and run are required"));
+        }
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    SELECT consecutive_failures, next_attempt_at, last_failure_code
+                      FROM developer_api_artifact_reconciliation_runs
+                     WHERE provider_tenant_id=? AND run_id=?
+                    """)) {
+                statement.setObject(1, tenant.value());
+                statement.setObject(2, runId);
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) throw new IllegalArgumentException("Reconciliation run was not found");
+                    return new RetryState(rows.getInt(1), rows.getTimestamp(2).toInstant(), rows.getString(3));
+                }
+            }
+        });
+    }
+
+    @Override
+    public Uni<Void> recordFailure(TenantId tenant, UUID runId, UUID fencingToken, String failureCode,
+                                   Instant retryAt, boolean terminal, Instant failedAt) {
+        if (tenant == null || runId == null || fencingToken == null || failureCode == null
+                || failureCode.isBlank() || failureCode.length() > 120 || retryAt == null || failedAt == null) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid reconciliation retry failure"));
+        }
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE developer_api_artifact_reconciliation_runs
+                       SET consecutive_failures=consecutive_failures+1,
+                           last_failure_code=?, last_failure_at=?, next_attempt_at=?,
+                           state=CASE WHEN ? THEN
+                               CASE WHEN pages_inspected > 0 THEN 'PARTIAL' ELSE 'FAILED' END
+                               ELSE state END,
+                           failure_code=CASE WHEN ? THEN ? ELSE failure_code END,
+                           completed_at=CASE WHEN ? THEN ? ELSE completed_at END,
+                           lease_owner=CASE WHEN ? THEN NULL ELSE lease_owner END,
+                           lease_token=CASE WHEN ? THEN NULL ELSE lease_token END,
+                           lease_expires_at=CASE WHEN ? THEN NULL ELSE clock_timestamp() END,
+                           revision=revision+1
+                     WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
+                       AND lease_token=? AND lease_expires_at > clock_timestamp()
+                    """)) {
+                statement.setString(1, failureCode);
+                statement.setTimestamp(2, Timestamp.from(failedAt));
+                statement.setTimestamp(3, Timestamp.from(retryAt));
+                statement.setBoolean(4, terminal);
+                statement.setBoolean(5, terminal);
+                statement.setString(6, failureCode);
+                statement.setBoolean(7, terminal);
+                statement.setTimestamp(8, Timestamp.from(failedAt));
+                statement.setBoolean(9, terminal);
+                statement.setBoolean(10, terminal);
+                statement.setBoolean(11, terminal);
+                statement.setObject(12, tenant.value());
+                statement.setObject(13, runId);
+                statement.setObject(14, fencingToken);
+                if (statement.executeUpdate() != 1) {
+                    throw new PostgresApiProductRepository.OptimisticLockException(
+                            "Cannot record failure after lease expiry, replacement, or run termination");
+                }
+                return null;
+            }
+        });
+    }
+
+    @Override
+    public Uni<Void> recordSuccess(TenantId tenant, UUID runId, UUID fencingToken, Instant succeededAt) {
+        if (tenant == null || runId == null || fencingToken == null || succeededAt == null) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid reconciliation success"));
+        }
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE developer_api_artifact_reconciliation_runs
+                       SET consecutive_failures=0, next_attempt_at=?, last_failure_code=NULL,
+                           last_failure_at=NULL, revision=revision+1
+                     WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
+                       AND lease_token=? AND lease_expires_at > clock_timestamp()
+                    """)) {
+                statement.setTimestamp(1, Timestamp.from(succeededAt));
+                statement.setObject(2, tenant.value());
+                statement.setObject(3, runId);
+                statement.setObject(4, fencingToken);
+                if (statement.executeUpdate() != 1) {
+                    throw new PostgresApiProductRepository.OptimisticLockException(
+                            "Cannot record success after lease expiry, replacement, or run termination");
+                }
+                return null;
+            }
+        });
+    }
+
+    @Override
     public Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner, UUID fencingToken,
                                        Instant now, Instant expiresAt) {
         if (tenant == null || runId == null || owner == null || owner.isBlank() || owner.length() > 160

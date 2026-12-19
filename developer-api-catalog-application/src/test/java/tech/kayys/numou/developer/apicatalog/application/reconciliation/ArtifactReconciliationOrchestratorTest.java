@@ -67,7 +67,7 @@ class ArtifactReconciliationOrchestratorTest {
         assertThat(result.sourceComplete()).isFalse();
         assertThat(result.runState()).isEqualTo(ArtifactReconciliationLedger.RunState.RUNNING);
         assertThat(ledger.lastCommit.findings()).hasSize(1);
-        assertThat(ledger.lastCommit.findings().getFirst().findingType())
+        assertThat(ledger.lastCommit.findings().iterator().next().findingType())
                 .isEqualTo(ArtifactReconciliationFinding.FindingType.OBJECT_MISSING);
         assertThat(storage.headCalls.get()).isEqualTo(1);
         assertThat(ledger.finishCalls.get()).isZero();
@@ -168,6 +168,35 @@ class ArtifactReconciliationOrchestratorTest {
         @Override public Uni<RunSnapshot> find(TenantId tenant, UUID runId) {
             return Uni.createFrom().item(snapshot);
         }
+
+        @Override public Uni<ArtifactReconciliationLedger.RunPage> listRuns(TenantId tenant, int page, int size) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
+        }
+        @Override public Uni<ArtifactReconciliationLedger.FindingPage> listFindings(TenantId tenant, UUID runId,
+                String resolutionState, int page, int size) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
+        }
+        @Override public Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId,
+                ArtifactReconciliationLedger.FindingDisposition disposition, String actorReference,
+                String reason, Instant occurredAt) {
+            return Uni.createFrom().voidItem();
+        }
+
+
+        @Override public Uni<ArtifactReconciliationLedger.WorkerLease> claimLease(TenantId tenant, UUID runId,
+                String owner, UUID fencingToken, Instant now, Instant expiresAt) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("leases not used by this test"));
+        }
+        @Override public Uni<ArtifactReconciliationLedger.WorkerLease> renewLease(TenantId tenant, UUID runId,
+                UUID fencingToken, Instant now, Instant expiresAt) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("leases not used by this test"));
+        }
+        @Override public Uni<Void> releaseLease(TenantId tenant, UUID runId, UUID fencingToken, Instant now) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("leases not used by this test"));
+        }
+        @Override public Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page) {
+            return commitPage(tenant, page);
+        }
         @Override public Uni<Long> commitPage(TenantId tenant, PageCommit page) {
             String receiptKey = page.source() + ":" + page.idempotencyKey();
             Long prior = receipts.get(receiptKey);
@@ -191,6 +220,10 @@ class ArtifactReconciliationOrchestratorTest {
                     snapshot.objectsInspected() + page.objectsInspected());
             receipts.put(receiptKey, snapshot.revision());
             return Uni.createFrom().item(snapshot.revision());
+        }
+        @Override public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision,
+                RunState terminalState, String failureCode, Instant completedAt, UUID fencingToken) {
+            return finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt);
         }
         @Override public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision,
                 RunState terminalState, String failureCode, Instant completedAt) {
