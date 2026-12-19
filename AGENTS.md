@@ -42,7 +42,7 @@
 - M5l-i: worker claims use an expiring lease plus a fresh UUID fencing token. Claim/renew/release advance the run revision because the database run guard requires every update to be revisioned.
 - Every page commit and terminal transition performed by a leased worker must pass its fencing token. Unleased operations are rejected after a run has ever been leased; an expired/replaced worker cannot advance progress or finish the run.
 - Lease release expires the lease but retains its fencing token; a later claim must use a different token. Exact durable page-receipt replay remains allowed before lease/revision checks.
-- Lease expiry is checked against the database clock in the atomic progress/terminal SQL statements. Lease operations are tenant-scoped and conditional.
+- Lease claim, renewal, release, page commit and terminal-transition expiry checks use PostgreSQL's clock_timestamp(), avoiding worker clock skew. Lease operations are tenant-scoped and conditional.
 - CI dependency checkout builds use `-Dmaven.test.skip=true` when installing external contracts; `-DskipTests` still compiles their test sources and can fail on unrelated upstream test compilation defects. The Developer Platform's own `verify` remains test-enabled.
 - M5l-j: persist the complete prepared PageCommit in an immutable, tenant-RLS-protected PostgreSQL write-ahead table before attempting its ledger commit. The row remains pending until the matching source-scoped page receipt exists.
 - Prepared-page identity is tenant + run + source + idempotency key. Reusing a key with different evidence must fail. expectedRevision is a concurrency precondition, not evidence; a takeover may rebase only that field after claiming a fresh lease token.
