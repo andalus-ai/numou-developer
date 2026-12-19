@@ -67,30 +67,30 @@ class PostgresApiProductRepositoryTest {
   assertThat(ledger.findDueRuns(otherTenant,now.plusSeconds(1),10).await().indefinitely()).isEmpty();
 
   UUID firstToken=UUID.randomUUID();
-  ledger.claimLease(tenant,runId,"retry-test",firstToken,now,now.plusMinutes(2)).await().indefinitely();
-  ledger.recordFailure(tenant,runId,firstToken,"PROVIDER_TIMEOUT",now.plusMinutes(1),false,now)
+  ledger.claimLease(tenant,runId,"retry-test",firstToken,now,now.plus(Duration.ofMinutes(2))).await().indefinitely();
+  ledger.recordFailure(tenant,runId,firstToken,"PROVIDER_TIMEOUT",now.plus(Duration.ofMinutes(1)),false,now)
     .await().indefinitely();
   var retry=ledger.findRetryState(tenant,runId).await().indefinitely();
   assertThat(retry.consecutiveFailures()).isEqualTo(1);
   assertThat(retry.lastFailureCode()).isEqualTo("PROVIDER_TIMEOUT");
   assertThat(ledger.findDueRuns(tenant,now.plusSeconds(30),10).await().indefinitely()).isEmpty();
-  assertThat(ledger.findDueRuns(tenant,now.plusMinutes(2),10).await().indefinitely())
+  assertThat(ledger.findDueRuns(tenant,now.plus(Duration.ofMinutes(2)),10).await().indefinitely())
     .extracting(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScheduledRun::runId)
     .containsExactly(runId);
 
   UUID secondToken=UUID.randomUUID();
-  ledger.claimLease(tenant,runId,"retry-test-recovery",secondToken,now.plusMinutes(2),now.plusMinutes(4))
+  ledger.claimLease(tenant,runId,"retry-test-recovery",secondToken,now.plus(Duration.ofMinutes(2)),now.plus(Duration.ofMinutes(4)))
     .await().indefinitely();
-  ledger.recordSuccess(tenant,runId,secondToken,now.plusMinutes(2)).await().indefinitely();
+  ledger.recordSuccess(tenant,runId,secondToken,now.plus(Duration.ofMinutes(2))).await().indefinitely();
   var reset=ledger.findRetryState(tenant,runId).await().indefinitely();
   assertThat(reset.consecutiveFailures()).isZero();
   assertThat(reset.lastFailureCode()).isNull();
 
   ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
-    terminalRunId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.FULL,
+    terminalRunId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY,
     "scheduler-test","terminal-retry",now)).await().indefinitely();
   UUID terminalToken=UUID.randomUUID();
-  ledger.claimLease(tenant,terminalRunId,"retry-test-terminal",terminalToken,now,now.plusMinutes(2))
+  ledger.claimLease(tenant,terminalRunId,"retry-test-terminal",terminalToken,now,now.plus(Duration.ofMinutes(2)))
     .await().indefinitely();
   ledger.recordFailure(tenant,terminalRunId,terminalToken,"INVALID_PROVIDER_CONFIGURATION",now,true,now)
     .await().indefinitely();
@@ -107,7 +107,7 @@ class PostgresApiProductRepositoryTest {
     "worker","prepared-page-test",now);
   ledger.start(tenant,start).await().indefinitely();
   UUID firstToken=UUID.randomUUID();
-  var firstLease=ledger.claimLease(tenant,runId,"prepared-worker",firstToken,now,now.plusMinutes(2))
+  var firstLease=ledger.claimLease(tenant,runId,"prepared-worker",firstToken,now,now.plus(Duration.ofMinutes(2)))
     .await().indefinitely();
   var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,firstLease.revision(),tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
@@ -132,7 +132,7 @@ class PostgresApiProductRepositoryTest {
   Instant takeoverAt=Instant.now();
   UUID secondToken=UUID.randomUUID();
   var secondLease=ledger.claimLease(tenant,runId,"prepared-worker-recovery",secondToken,
-    takeoverAt,takeoverAt.plusMinutes(2)).await().indefinitely();
+    takeoverAt,takeoverAt.plus(Duration.ofMinutes(2))).await().indefinitely();
   assertThatThrownBy(()->store.save(tenant,firstToken,page).await().indefinitely())
     .isInstanceOf(RuntimeException.class);
   var recovered=store.findPending(tenant,runId).await().indefinitely().orElseThrow();
@@ -142,6 +142,29 @@ class PostgresApiProductRepositoryTest {
     recovered.objectsInspected(),recovered.findings(),recovered.observedAt());
   ledger.commitPage(tenant,secondToken,rebased).await().indefinitely();
   assertThat(store.findPending(tenant,runId).await().indefinitely()).isEmpty();
+ }
+
+ @Test void reconciliationOperationalSnapshotIsTenantScopedAndReportsDueAndLeaseState(){
+  TenantId tenant=TenantId.generate(), otherTenant=TenantId.generate();
+  UUID runId=UUID.randomUUID();
+  Instant now=Instant.now();
+  var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.FULL,
+    "operations-test","ops-snapshot",now)).await().indefinitely();
+  UUID token=UUID.randomUUID();
+  ledger.claimLease(tenant,runId,"operations-test",token,now,now.plus(Duration.ofMinutes(2)))
+    .await().indefinitely();
+  var snapshots=new PostgresReconciliationOperationalSnapshot(transactions);
+  var own=snapshots.capture(tenant,now.plusSeconds(1)).await().indefinitely();
+  var other=snapshots.capture(otherTenant,now.plusSeconds(1)).await().indefinitely();
+  assertThat(own.dueRunCount()).isEqualTo(1);
+  assertThat(own.activeLeaseCount()).isEqualTo(1);
+  assertThat(own.expiredLeaseCount()).isZero();
+  assertThat(own.pendingPreparedPageCount()).isZero();
+  assertThat(other.dueRunCount()).isZero();
+  assertThat(other.activeLeaseCount()).isZero();
+  assertThat(other.pendingPreparedPageCount()).isZero();
  }
 
 @Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
@@ -248,7 +271,7 @@ class PostgresApiProductRepositoryTest {
   assertThat(ledger.commitPage(tenant,firstToken,page1).await().indefinitely()).isEqualTo(3L);
   var renewed=ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(3),now.plusSeconds(60))
     .await().indefinitely();
-  assertThat(renewed.expiresAt()).isEqualTo(now.plusSeconds(60));
+  assertThat(renewed.expiresAt()).isEqualTo(now.plusSeconds(60).truncatedTo(ChronoUnit.MICROS));
   assertThat(renewed.revision()).isEqualTo(4L);
   ledger.releaseLease(tenant,runId,firstToken,now.plusSeconds(4)).await().indefinitely();
   UUID secondToken=UUID.randomUUID();

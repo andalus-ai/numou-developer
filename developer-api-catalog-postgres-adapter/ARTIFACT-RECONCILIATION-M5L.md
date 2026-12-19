@@ -102,6 +102,16 @@ ArtifactReconciliationScheduler.dispatchDue is the tenant-scoped dispatch entry 
 
 ReconciliationRetryPolicy classifies invalid input/configuration and SQL integrity/auth/schema failures as permanent. Other failures are retried with deterministic per-run jitter, exponential backoff starting at five seconds and capped at fifteen minutes. Ten consecutive failures or a permanent failure terminalizes the run: FAILED when no page evidence has been committed, or PARTIAL when the run already contains page evidence. Only safe failure codes and timestamps are stored; exception messages and provider payloads are not persisted. A failed worker records retry metadata and expires its lease atomically; a successful page resets consecutive failures. The worker continues to recover a durable prepared page before contacting providers.
 
+## CI follow-up after M5l-j/k merge
+
+The first post-merge Developer Platform CI run (#74, commit `8577260bc48694e5ed7e308d0800da1dca8dc75b`) failed during PostgreSQL adapter compilation. The failure was Java generic inference for the empty branch in `PostgresPreparedReconciliationPageStore.findPending`: `Optional.empty()` inferred as `Optional<Object>` inside the Mutiny transaction callback. The follow-up uses `Optional.<PageCommit>empty()` so the callback's result type is explicit. This is a build repair, not evidence that the full reactor or PostgreSQL tests pass; the follow-up CI run is the validation gate.
+
+## M5l-l — tenant-scoped operational snapshot
+
+The application port `ReconciliationOperationalSnapshot` and PostgreSQL adapter provide a bounded aggregate read model for due backlog, oldest due time, retrying-run count and oldest retry failure time, active/expired leases, pending prepared pages, and PARTIAL/FAILED terminal runs. The REST endpoint `GET /api/v1/developer/api-products/artifact-reconciliation/operations` uses the existing `requireCanRead` authorization policy and trusted execution context. It contains no tenant ID, run IDs, lease tokens, object keys or provider payloads.
+
+The PostgreSQL query executes through `ApiCatalogJdbcTransactionManager`, under tenant RLS and explicit tenant predicates. The timestamp supplied by trusted execution context is used consistently to classify due work and lease expiry. The endpoint is an operational read model only: it does not dispatch work, enumerate tenants, expose lease ownership, or replace host-level metrics aggregation. The host platform remains responsible for tenant iteration, global concurrency, rate limits and fairness. A PostgreSQL integration test verifies that counts and lease state are isolated between tenants.
+
 ## Remaining work
 
 1. Wire the host platform tenant scheduler to call dispatchDue for authorized tenants, with global concurrency/rate limits owned by that host.
