@@ -169,6 +169,13 @@ class PostgresApiProductRepositoryTest {
   assertThat(ledger.commitPage(tenant,secondToken,page2).await().indefinitely()).isEqualTo(7L);
   assertThatThrownBy(()->ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(7),now.plusSeconds(70))
     .await().indefinitely()).isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  assertThatThrownBy(()->ledger.finish(tenant,runId,7,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.CANCELLED,
+    null,now.plusSeconds(8)).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  ledger.finish(tenant,runId,7,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.CANCELLED,
+    null,now.plusSeconds(8),secondToken).await().indefinitely();
  }
 
  @Test void reconciliationPageCommitAtomicallyPersistsEvidenceAndAdvancesCursor(){
