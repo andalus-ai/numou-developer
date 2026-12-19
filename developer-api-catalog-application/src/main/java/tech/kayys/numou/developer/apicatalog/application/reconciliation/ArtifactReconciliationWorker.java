@@ -24,13 +24,22 @@ public final class ArtifactReconciliationWorker {
     private final ArtifactReconciliationLedger ledger;
     private final PreparedReconciliationPageStore preparedPages;
     private final ArtifactReconciliationOrchestrator orchestrator;
+    private final ReconciliationRetryPolicy retryPolicy;
 
     public ArtifactReconciliationWorker(ArtifactReconciliationLedger ledger,
             PreparedReconciliationPageStore preparedPages,
             ArtifactReconciliationOrchestrator orchestrator) {
+        this(ledger, preparedPages, orchestrator, new ReconciliationRetryPolicy());
+    }
+
+    public ArtifactReconciliationWorker(ArtifactReconciliationLedger ledger,
+            PreparedReconciliationPageStore preparedPages,
+            ArtifactReconciliationOrchestrator orchestrator,
+            ReconciliationRetryPolicy retryPolicy) {
         this.ledger = Objects.requireNonNull(ledger);
         this.preparedPages = Objects.requireNonNull(preparedPages);
         this.orchestrator = Objects.requireNonNull(orchestrator);
+        this.retryPolicy = Objects.requireNonNull(retryPolicy);
     }
 
     /**
@@ -82,14 +91,21 @@ public final class ArtifactReconciliationWorker {
                                 .flatMap(ignored -> finishOrRelease(tenant, runId, token, now, true, false));
                     });
                 }).onFailure().recoverWithUni(failure ->
-                        ledger.releaseLease(tenant, runId, token, now)
+                        ledger.findRetryState(tenant, runId)
+                                .flatMap(retryState -> {
+                                    var decision = retryPolicy.decide(runId, retryState.consecutiveFailures(),
+                                            failure, now);
+                                    return ledger.recordFailure(tenant, runId, token, decision.failureCode(),
+                                            decision.retryAt(), decision.terminal(), now);
+                                })
                                 .onFailure().recoverWithNull()
                                 .chain(() -> Uni.createFrom().failure(failure))));
     }
 
     private Uni<WorkResult> finishOrRelease(TenantId tenant, UUID runId, UUID token,
             Instant now, boolean committed, boolean recovered) {
-        return ledger.find(tenant, runId).flatMap(snapshot -> {
+        return ledger.recordSuccess(tenant, runId, token, now)
+                .chain(() -> ledger.find(tenant, runId)).flatMap(snapshot -> {
             if (snapshot.state() == RunState.RUNNING && snapshot.completeForMode()) {
                 return orchestrator.completeIfReady(tenant, runId, snapshot.revision(), now, token)
                         .map(done -> new WorkResult(done, committed, recovered));
