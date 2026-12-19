@@ -53,6 +53,53 @@ class PostgresApiProductRepositoryTest {
  @BeforeEach void setup(){transactions=new ApiCatalogJdbcTransactionManager(runtime);repository=new PostgresApiProductRepository(transactions);registryInventory=new PostgresApiArtifactRegistryInventory(transactions);}
 
 
+
+ @Test void reconciliationRetryScheduleIsTenantScopedFencedAndResetsAfterSuccess(){
+  TenantId tenant=TenantId.generate(), otherTenant=TenantId.generate();
+  UUID runId=UUID.randomUUID(), terminalRunId=UUID.randomUUID();
+  var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  Instant now=Instant.now();
+  var start=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.FULL,
+    "scheduler-test","retry-schedule",now);
+  ledger.start(tenant,start).await().indefinitely();
+  assertThat(ledger.findDueRuns(tenant,now.plusSeconds(1),10).await().indefinitely())
+    .extracting(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScheduledRun::runId)
+    .containsExactly(runId);
+  assertThat(ledger.findDueRuns(otherTenant,now.plusSeconds(1),10).await().indefinitely()).isEmpty();
+
+  UUID firstToken=UUID.randomUUID();
+  ledger.claimLease(tenant,runId,"retry-test",firstToken,now,now.plusMinutes(2)).await().indefinitely();
+  ledger.recordFailure(tenant,runId,firstToken,"PROVIDER_TIMEOUT",now.plusMinutes(1),false,now)
+    .await().indefinitely();
+  var retry=ledger.findRetryState(tenant,runId).await().indefinitely();
+  assertThat(retry.consecutiveFailures()).isEqualTo(1);
+  assertThat(retry.lastFailureCode()).isEqualTo("PROVIDER_TIMEOUT");
+  assertThat(ledger.findDueRuns(tenant,now.plusSeconds(30),10).await().indefinitely()).isEmpty();
+  assertThat(ledger.findDueRuns(tenant,now.plusMinutes(2),10).await().indefinitely())
+    .extracting(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScheduledRun::runId)
+    .containsExactly(runId);
+
+  UUID secondToken=UUID.randomUUID();
+  ledger.claimLease(tenant,runId,"retry-test-recovery",secondToken,now.plusMinutes(2),now.plusMinutes(4))
+    .await().indefinitely();
+  ledger.recordSuccess(tenant,runId,secondToken,now.plusMinutes(2)).await().indefinitely();
+  var reset=ledger.findRetryState(tenant,runId).await().indefinitely();
+  assertThat(reset.consecutiveFailures()).isZero();
+  assertThat(reset.lastFailureCode()).isNull();
+
+  ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    terminalRunId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.FULL,
+    "scheduler-test","terminal-retry",now)).await().indefinitely();
+  UUID terminalToken=UUID.randomUUID();
+  ledger.claimLease(tenant,terminalRunId,"retry-test-terminal",terminalToken,now,now.plusMinutes(2))
+    .await().indefinitely();
+  ledger.recordFailure(tenant,terminalRunId,terminalToken,"INVALID_PROVIDER_CONFIGURATION",now,true,now)
+    .await().indefinitely();
+  assertThat(ledger.find(tenant,terminalRunId).await().indefinitely().state())
+    .isEqualTo(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.FAILED);
+ }
+
  @Test void preparedReconciliationPageIsDurableAndConsumedOnlyByMatchingReceipt(){
   TenantId tenant=TenantId.generate();UUID runId=UUID.randomUUID();
   var ledger=new PostgresArtifactReconciliationLedger(transactions);

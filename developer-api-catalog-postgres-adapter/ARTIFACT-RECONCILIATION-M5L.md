@@ -91,7 +91,21 @@ Lease duration is bounded to five minutes by the application worker. Retry pacin
 
 The CI workflow now installs the checked-out shared Numou BOM before installing downstream Security, Identity and Document contracts. This avoids the private GitHub Packages snapshot BOM resolution that previously failed with HTTP 401.
 
+## M5l-k — tenant-scoped dispatch and durable retry policy
+
+Migration V11 adds consecutive failure count, next-attempt time and bounded last-failure metadata to each run, with an index for due RUNNING runs. The PostgreSQL ledger lists due work only inside the supplied tenant context, excludes active leases, and returns a deterministic bounded batch (maximum 50). No cross-tenant enumeration or RLS bypass is introduced.
+
+`ArtifactReconciliationScheduler.dispatchDue` is the tenant-scoped dispatch entry point. The host platform's tenant scheduler/dispatcher supplies the trusted tenant, worker owner and bounded execution settings. Each due run is processed sequentially and each worker invocation still claims a fresh fencing token and processes at most one page. The scheduler obtains a fresh clock instant for each run claim so long batches do not reuse an already-expired lease deadline. This milestone does not create a global tenant discovery job or assume that API Catalog can enumerate tenants.
+
+`ReconciliationRetryPolicy` classifies invalid input/configuration and SQL integrity/auth/schema failures as permanent. Other failures are retried with deterministic per-run jitter, exponential backoff starting at five seconds and capped at fifteen minutes. Eight consecutive failures or a permanent failure terminalizes the run: FAILED when no page evidence has been committed, or PARTIAL when the run already contains page evidence. Only safe failure codes and timestamps are stored; exception messages and provider payloads are not persisted. A failed worker records retry metadata and expires its lease atomically; a successful page resets consecutive failures. The worker continues to recover a durable prepared page before contacting providers.
+
 ## Remaining work
+
+1. Wire the host platform's tenant scheduler to call `dispatchDue` for authorized tenants, with global concurrency/rate limits owned by that host.
+2. Add operational metrics/alerts for due backlog, retry age, lease contention/expiry, partial terminalization and pending prepared pages without tenant IDs as metric labels.
+3. Integrate operator APIs from PR #9 and resolve the PR #9/#10 dependency/CI chain before merging the scheduler milestone.
+4. Extend end-to-end tests for tenant-dispatcher integration, concurrent tenant fairness, lease expiry races and operator resolution.
+
 
 1. Integrate the operator API milestone from PR #9 in dependency order after its CI prerequisites are green.
 2. Add tenant-dispatcher-owned scheduling and bounded exponential retry/backoff around the one-page worker.
