@@ -44,4 +44,16 @@
 - Lease release expires the lease but retains its fencing token; a later claim must use a different token. Exact durable page-receipt replay remains allowed before lease/revision checks.
 - Lease expiry is checked against the database clock in the atomic progress/terminal SQL statements. Lease operations are tenant-scoped and conditional.
 - CI dependency checkout builds use `-Dmaven.test.skip=true` when installing external contracts; `-DskipTests` still compiles their test sources and can fail on unrelated upstream test compilation defects. The Developer Platform's own `verify` remains test-enabled.
-- Next: scheduler/lease recovery integration, lease-expiry race tests and operator visibility for current lease ownership.
+- M5l-j: persist the complete prepared PageCommit in an immutable, tenant-RLS-protected PostgreSQL write-ahead table before attempting its ledger commit. The row remains pending until the matching source-scoped page receipt exists.
+- Prepared-page identity is tenant + run + source + idempotency key. Reusing a key with different evidence must fail. expectedRevision is a concurrency precondition, not evidence; a takeover may rebase only that field after claiming a fresh lease token.
+- A worker invocation is tenant-scoped and processes at most one page. The tenant dispatcher must supply the trusted tenant/run; never enumerate tenants or bypass RLS in the API Catalog worker.
+- Worker recovery first checks for a pending prepared page and reuses it. Only when none exists may it fetch and compare a new provider page. Persist the prepared payload before calling the fenced ledger commit.
+- A pending page is considered committed only when its matching immutable page receipt exists. Do not mutate/delete prepared payloads; receipt existence is the completion marker.
+- Keep lease duration bounded (maximum five minutes in the application worker). Provider retry pacing/backoff belongs to the tenant scheduler; provider failures must not advance cursors or synthesize findings.
+- M5l-k: the host tenant dispatcher invokes ArtifactReconciliationScheduler.dispatchDue with one trusted tenant, owner, bounded page size, and bounded run batch. API Catalog never enumerates tenants or bypasses RLS.
+- Due-run selection is tenant-scoped, deterministic, bounded to 50 runs, and excludes active leases. Each run is still claimed with a fresh fencing token before one page is processed.
+- Persist consecutive failure count, next_attempt_at, last failure code/time on the run. Retry decisions use deterministic per-run jitter, exponential backoff from five seconds capped at fifteen minutes, and a maximum of eight consecutive failures.
+- Classify permanent input/configuration and SQL integrity/auth/schema errors as terminal; use FAILED when no page evidence exists and PARTIAL after committed evidence. Transient provider/network/availability failures retry.
+- A failed fenced worker records retry state and expires its own lease atomically. A successful page clears consecutive failures; the next dispatch resumes from durable cursors or the prepared page.
+- A tenant dispatcher may run multiple independent tenant invocations, but each dispatchDue call is sequential and bounded. Do not use one global RLS-bypassing query to discover tenants.
+- Next: wire the host platform's tenant scheduler to dispatchDue, add lease/rate-limit observability and operator visibility for pending prepared pages and lease ownership.
