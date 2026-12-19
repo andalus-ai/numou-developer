@@ -84,7 +84,87 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     }
 
     @Override
+    public Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner, UUID fencingToken,
+                                       Instant now, Instant expiresAt) {
+        if (tenant == null || runId == null || owner == null || owner.isBlank() || owner.length() > 160
+                || fencingToken == null || now == null || expiresAt == null || !expiresAt.isAfter(now)) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid lease claim"));
+        }
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE developer_api_artifact_reconciliation_runs
+                       SET lease_owner=?, lease_token=?, lease_expires_at=?
+                     WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
+                       AND (lease_token IS NULL OR lease_expires_at <= ?)
+                    RETURNING lease_owner, lease_token, lease_expires_at
+                    """)) {
+                statement.setString(1, owner); statement.setObject(2, fencingToken);
+                statement.setTimestamp(3, Timestamp.from(expiresAt)); statement.setObject(4, tenant.value());
+                statement.setObject(5, runId); statement.setTimestamp(6, Timestamp.from(now));
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
+                            "Run is not RUNNING or is held by another active worker");
+                    return new WorkerLease(runId, rows.getString(1), rows.getObject(2, UUID.class),
+                            rows.getTimestamp(3).toInstant());
+                }
+            }
+        });
+    }
+
+    @Override
+    public Uni<WorkerLease> renewLease(TenantId tenant, UUID runId, UUID fencingToken,
+                                       Instant now, Instant expiresAt) {
+        if (tenant == null || runId == null || fencingToken == null || now == null
+                || expiresAt == null || !expiresAt.isAfter(now)) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid lease renewal"));
+        }
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE developer_api_artifact_reconciliation_runs
+                       SET lease_expires_at=?
+                     WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
+                       AND lease_token=? AND lease_expires_at > ?
+                    RETURNING lease_owner, lease_token, lease_expires_at
+                    """)) {
+                statement.setTimestamp(1, Timestamp.from(expiresAt)); statement.setObject(2, tenant.value());
+                statement.setObject(3, runId); statement.setObject(4, fencingToken);
+                statement.setTimestamp(5, Timestamp.from(now));
+                try (ResultSet rows = statement.executeQuery()) {
+                    if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
+                            "Lease expired, was replaced, or run is terminal");
+                    return new WorkerLease(runId, rows.getString(1), rows.getObject(2, UUID.class),
+                            rows.getTimestamp(3).toInstant());
+                }
+            }
+        });
+    }
+
+    @Override
+    public Uni<Void> releaseLease(TenantId tenant, UUID runId, UUID fencingToken, Instant now) {
+        if (tenant == null || runId == null || fencingToken == null || now == null)
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid lease release"));
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement("""
+                    UPDATE developer_api_artifact_reconciliation_runs
+                       SET lease_expires_at=?
+                     WHERE provider_tenant_id=? AND run_id=? AND lease_token=? AND state='RUNNING'
+                    """)) {
+                statement.setTimestamp(1, Timestamp.from(now)); statement.setObject(2, tenant.value());
+                statement.setObject(3, runId); statement.setObject(4, fencingToken);
+                if (statement.executeUpdate() != 1) throw new PostgresApiProductRepository.OptimisticLockException(
+                        "Lease is missing, replaced, or run is terminal");
+                return null;
+            }
+        });
+    }
+
+    @Override
     public Uni<Long> commitPage(TenantId tenant, PageCommit page) {
+        return commitPage(tenant, null, page);
+    }
+
+    @Override
+    public Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(page, "page");
         for (ArtifactReconciliationFinding finding : page.findings()) {
@@ -103,7 +183,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
             Long replayedRevision = findReceipt(connection, tenant, page, payloadDigest);
             if (replayedRevision != null) return replayedRevision;
 
-            long nextRevision = advanceRun(connection, tenant, page);
+            long nextRevision = advanceRun(connection, tenant, page, fencingToken);
             for (ArtifactReconciliationFinding finding : page.findings()) {
                 UUID findingId = upsertFinding(connection, tenant, finding, page.observedAt());
                 appendObservation(connection, tenant, page.runId(), findingId, finding, page.observedAt());
@@ -134,7 +214,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         }
     }
 
-    private static long advanceRun(java.sql.Connection connection, TenantId tenant, PageCommit page)
+    private static long advanceRun(java.sql.Connection connection, TenantId tenant, PageCommit page, UUID fencingToken)
             throws SQLException {
         try (PreparedStatement statement = connection.prepareStatement("""
                 UPDATE developer_api_artifact_reconciliation_runs
@@ -147,6 +227,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                        pages_inspected=pages_inspected+1,
                        objects_inspected=objects_inspected+?, revision=revision+1
                  WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
+                   AND ((lease_token IS NULL AND ? IS NULL) OR (lease_token=? AND lease_expires_at > ?))
                  RETURNING revision
                 """)) {
             statement.setString(1, page.continuationCursor());
@@ -163,6 +244,8 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
             statement.setObject(12, tenant.value());
             statement.setObject(13, page.runId());
             statement.setLong(14, page.expectedRevision());
+            statement.setObject(15, fencingToken); statement.setObject(16, fencingToken);
+            statement.setTimestamp(17, Timestamp.from(page.observedAt()));
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new PostgresApiProductRepository.OptimisticLockException(
