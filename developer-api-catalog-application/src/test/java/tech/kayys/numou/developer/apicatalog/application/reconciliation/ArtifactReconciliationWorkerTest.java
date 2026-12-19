@@ -8,8 +8,10 @@ import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconcilia
 import tech.kayys.numou.developer.apicatalog.application.port.PreparedReconciliationPageStore;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.Optional;
 import java.util.Set;
@@ -45,6 +47,34 @@ class ArtifactReconciliationWorkerTest {
         assertThat(ledger.releaseCalls).isEqualTo(1);
         assertThat(result.run().revision()).isEqualTo(4);
         assertThat(result.run().storageCursor()).isEqualTo("cursor-after-page");
+    }
+
+
+    @Test
+    void tenantSchedulerDispatchesOnlyTheDueBatchAndCommitsOnePagePerRun() {
+        TenantId tenant = TenantId.generate();
+        UUID runId = UUID.randomUUID();
+        var ledger = new LeaseLedger(runId);
+        var prepared = new PendingStore(new ArtifactReconciliationLedger.PageCommit(
+                runId, 1, ArtifactReconciliationLedger.PageSource.STORAGE, "scheduler-page-key",
+                null, "scheduler-cursor", false, 1, List.of(), NOW));
+        var orchestrator = new ArtifactReconciliationOrchestrator(
+                new NoCallRegistry(), new NoCallStorage(), ledger, new ArtifactReconciliationComparator());
+        var worker = new ArtifactReconciliationWorker(ledger, prepared, orchestrator,
+                new ReconciliationRetryPolicy(), Clock.fixed(NOW, ZoneOffset.UTC));
+        var scheduler = new ArtifactReconciliationScheduler(ledger, worker,
+                Clock.fixed(NOW, ZoneOffset.UTC));
+
+        var result = scheduler.dispatchDue(tenant, "tenant-dispatcher", NOW,
+                Duration.ofSeconds(45), 100, 10).await().indefinitely();
+
+        assertThat(result.considered()).isEqualTo(1);
+        assertThat(result.committed()).isEqualTo(1);
+        assertThat(result.failed()).isZero();
+        assertThat(result.items()).hasSize(1);
+        assertThat(result.items().getFirst().runId()).isEqualTo(runId);
+        assertThat(ledger.committedPage.idempotencyKey()).isEqualTo("scheduler-page-key");
+        assertThat(ledger.releaseCalls).isEqualTo(1);
     }
 
     private static final class PendingStore implements PreparedReconciliationPageStore {
@@ -91,6 +121,9 @@ class ArtifactReconciliationWorkerTest {
         }
         @Override public Uni<Void> start(TenantId tenant, RunStart run) { return Uni.createFrom().voidItem(); }
         @Override public Uni<RunSnapshot> find(TenantId tenant, UUID runId) { return Uni.createFrom().item(snapshot); }
+        @Override public Uni<List<ScheduledRun>> findDueRuns(TenantId tenant, Instant now, int limit) {
+            return Uni.createFrom().item(List.of(new ScheduledRun(snapshot.runId(), NOW, 0)));
+        }
 
         @Override public Uni<ArtifactReconciliationLedger.RunPage> listRuns(TenantId tenant, int page, int size) {
             return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
