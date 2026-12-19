@@ -1,6 +1,6 @@
 # M5l — API artifact reconciliation
 
-**Status:** M5l-a schema, M5l-b bounded comparator, M5l-c PostgreSQL ledger, M5l-d shared Document Storage adapter, M5l-e registry inventory/membership read model, and M5l-f source-specific progress/page receipts are implemented. End-to-end orchestration and operator APIs remain outstanding.
+**Status:** M5l-a through M5l-g provide the tenant-scoped schema, comparator, PostgreSQL ledger, shared storage adapter, registry inventory, page receipts and bounded orchestrator. M5l-h operator APIs and M5l-i fenced leases are integrated; M5l-j adds crash-safe prepared-page storage and a one-page worker; M5l-k adds tenant-scoped dispatch and durable retry scheduling.
 
 ## Ownership and safety
 
@@ -84,10 +84,28 @@ The REST adapter exposes tenant-scoped reconciliation run list/detail and run-as
 
 The Developer Platform CI now installs the shared `numou-bom` from the pinned Numou source checkout before building extracted capability reactors. The previous M5l-g workflow failed because `numou-security`'s root POM imported `numou-bom` from GitHub Packages (401) even though the BOM source was already checked out; installing only the framework reactor metadata did not install that BOM artifact. The updated workflow must be re-run and confirmed before treating the dependency chain as healthy.
 
+## M5l-j — crash-safe worker and prepared-page write-ahead store
+
+Migration V10 adds an immutable, tenant-RLS-protected prepared-page table. Before a worker commits a page to the reconciliation ledger, it stores the complete bounded PageCommit payload as JSONB with a SHA-256 evidence digest. Prepared rows are never updated or deleted. A row is considered consumed only when the matching immutable source-specific page receipt exists.
+
+The digest excludes expectedRevision because it is a concurrency precondition rather than evidence. After an expired lease is taken over, a new worker may rebase only expectedRevision to the newly claimed run revision; source, input cursor, idempotency key, findings, continuation cursor, completion flag, counts and observation time remain unchanged. A repeated source/key with different evidence is rejected.
+
+ArtifactReconciliationWorker.runOnePage is an explicit tenant-scoped worker entry point. The tenant dispatcher supplies the trusted tenant and run; this worker does not enumerate tenants or bypass RLS. Each invocation claims a fresh fencing token, processes at most one page, persists the prepared payload before commit, then releases the lease or completes the run. Recovery checks for a pending prepared page before contacting providers. Provider errors do not create findings or advance progress.
+
+Lease duration is bounded to five minutes by the application worker. Retry pacing/backoff is owned by the tenant scheduler that invokes this worker; an expired lease is the recovery boundary after a process crash. This milestone supplies the crash-safe one-page worker primitive, not a global cross-tenant scheduler.
+
+## M5l-k — tenant-scoped dispatch and durable retry policy
+
+Migration V11 adds consecutive failure count, next-attempt time and bounded last-failure metadata to each run, with an index for due RUNNING runs. The PostgreSQL ledger lists due work only inside the supplied tenant context, excludes active leases, and returns a deterministic bounded batch (maximum 50).
+
+ArtifactReconciliationScheduler.dispatchDue is the tenant-scoped dispatch entry point. The host platform's tenant scheduler/dispatcher supplies the trusted tenant, worker owner and bounded execution settings. Each due run is processed sequentially and each worker invocation claims a fresh fencing token and processes at most one page. The scheduler obtains a fresh clock instant for each run claim so long batches do not reuse an already-expired lease deadline. No cross-tenant enumeration or RLS bypass is introduced.
+
+ReconciliationRetryPolicy classifies invalid input/configuration and SQL integrity/auth/schema failures as permanent. Other failures are retried with deterministic per-run jitter, exponential backoff starting at five seconds and capped at fifteen minutes. Eight consecutive failures or a permanent failure terminalizes the run: FAILED when no page evidence has been committed, or PARTIAL when the run already contains page evidence. Only safe failure codes and timestamps are stored; exception messages and provider payloads are not persisted. A failed worker records retry metadata and expires its lease atomically; a successful page resets consecutive failures. The worker continues to recover a durable prepared page before contacting providers.
+
 ## Remaining work
 
-1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
-2. Add scheduler integration and operational retry policy around caller-held page tokens.
-3. Extend Testcontainers coverage for concurrent source commits, exact replay after ambiguous commit, cursor resume, partial scans, RLS and operator resolution.
+1. Wire the host platform tenant scheduler to call dispatchDue for authorized tenants, with global concurrency/rate limits owned by that host.
+2. Add operational metrics/alerts for due backlog, retry age, lease contention/expiry, partial terminalization and pending prepared pages without tenant IDs as metric labels.
+3. Extend end-to-end tests for tenant-dispatcher integration, concurrent tenant fairness, lease expiry races and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
