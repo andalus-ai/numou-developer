@@ -91,6 +91,20 @@ class ArtifactReconciliationWorkerTest {
         }
         @Override public Uni<Void> start(TenantId tenant, RunStart run) { return Uni.createFrom().voidItem(); }
         @Override public Uni<RunSnapshot> find(TenantId tenant, UUID runId) { return Uni.createFrom().item(snapshot); }
+
+        @Override public Uni<ArtifactReconciliationLedger.RunPage> listRuns(TenantId tenant, int page, int size) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
+        }
+        @Override public Uni<ArtifactReconciliationLedger.FindingPage> listFindings(TenantId tenant, UUID runId,
+                String resolutionState, int page, int size) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
+        }
+        @Override public Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId,
+                ArtifactReconciliationLedger.FindingDisposition disposition, String actorReference,
+                String reason, Instant occurredAt) {
+            return Uni.createFrom().voidItem();
+        }
+
         @Override public Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner,
                 UUID fencingToken, Instant now, Instant expiresAt) {
             claimedToken = fencingToken;
