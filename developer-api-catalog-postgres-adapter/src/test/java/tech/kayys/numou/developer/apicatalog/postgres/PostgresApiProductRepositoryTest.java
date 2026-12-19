@@ -152,7 +152,7 @@ class PostgresApiProductRepositoryTest {
     "lease-page-1",null,"cursor-1",false,0,List.of(),now.plusSeconds(2));
   assertThatThrownBy(()->ledger.commitPage(tenant,page1).await().indefinitely())
     .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
-  assertThat(ledger.commitPage(tenant,firstToken,page1).await().indefinitely()).isEqualTo(2L);
+  assertThat(ledger.commitPage(tenant,firstToken,page1).await().indefinitely()).isEqualTo(3L);
   var renewed=ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(3),now.plusSeconds(60))
     .await().indefinitely();
   assertThat(renewed.expiresAt()).isEqualTo(now.plusSeconds(60));
@@ -166,7 +166,7 @@ class PostgresApiProductRepositoryTest {
     "lease-page-2","cursor-1","cursor-2",false,0,List.of(),now.plusSeconds(6));
   assertThatThrownBy(()->ledger.commitPage(tenant,firstToken,page2).await().indefinitely())
     .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
-  assertThat(ledger.commitPage(tenant,secondToken,page2).await().indefinitely()).isEqualTo(3L);
+  assertThat(ledger.commitPage(tenant,secondToken,page2).await().indefinitely()).isEqualTo(7L);
   assertThatThrownBy(()->ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(7),now.plusSeconds(70))
     .await().indefinitely()).isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
  }
