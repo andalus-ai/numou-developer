@@ -44,12 +44,44 @@ class PostgresApiProductRepositoryTest {
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_runs,developer_api_artifact_reconciliation_findings TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE ON developer_api_artifact_reconciliation_observations TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT ON developer_api_artifact_reconciliation_page_receipts TO api_catalog_runtime");
+   s.execute("GRANT SELECT,INSERT ON developer_api_artifact_reconciliation_prepared_pages TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT,UPDATE,DELETE,TRUNCATE ON developer_api_artifact_cleanup_audit TO api_catalog_runtime");
    s.execute("GRANT SELECT,INSERT ON platform_outbox TO api_catalog_runtime");
   }
   runtime=new RoleDataSource(owner);
  }
  @BeforeEach void setup(){transactions=new ApiCatalogJdbcTransactionManager(runtime);repository=new PostgresApiProductRepository(transactions);registryInventory=new PostgresApiArtifactRegistryInventory(transactions);}
+
+
+ @Test void preparedReconciliationPageIsDurableAndConsumedOnlyByMatchingReceipt(){
+  TenantId tenant=TenantId.generate();UUID runId=UUID.randomUUID();
+  var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  var start=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY,
+    "worker","prepared-page-test",NOW);
+  ledger.start(tenant,start).await().indefinitely();
+  var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "prepared-page-0001",null,"storage-cursor-1",false,0,List.of(),NOW);
+  var store=new PostgresPreparedReconciliationPageStore(transactions,
+    new ObjectMapper().registerModule(new JavaTimeModule()));
+  store.save(tenant,page).await().indefinitely();
+  var pending=store.findPending(tenant,runId).await().indefinitely();
+  assertThat(pending).isPresent();
+  assertThat(pending.orElseThrow().idempotencyKey()).isEqualTo(page.idempotencyKey());
+  assertThat(pending.orElseThrow().findings()).isEmpty();
+  assertThat(store.findPending(TenantId.generate(),runId).await().indefinitely()).isEmpty();
+
+  ledger.commitPage(tenant,page).await().indefinitely();
+  assertThat(store.findPending(tenant,runId).await().indefinitely()).isEmpty();
+
+  var altered=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "prepared-page-0001",null,"different-cursor",false,0,List.of(),NOW);
+  assertThatThrownBy(()->store.save(tenant,altered).await().indefinitely())
+    .isInstanceOf(IllegalArgumentException.class)
+    .hasMessageContaining("different evidence");
+ }
 
  @Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
   TenantId tenant=TenantId.generate();
