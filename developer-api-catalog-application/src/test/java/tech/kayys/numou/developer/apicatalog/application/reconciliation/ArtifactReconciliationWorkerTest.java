@@ -81,7 +81,7 @@ class ArtifactReconciliationWorkerTest {
         private final ArtifactReconciliationLedger.PageCommit pending;
         private int saveCalls;
         private PendingStore(ArtifactReconciliationLedger.PageCommit pending) { this.pending = pending; }
-        @Override public Uni<Void> save(TenantId tenant, ArtifactReconciliationLedger.PageCommit page) {
+        @Override public Uni<Void> save(TenantId tenant, UUID fencingToken, ArtifactReconciliationLedger.PageCommit page) {
             saveCalls++;
             return Uni.createFrom().voidItem();
         }
