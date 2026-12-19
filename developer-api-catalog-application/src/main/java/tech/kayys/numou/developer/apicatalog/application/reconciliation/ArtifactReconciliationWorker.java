@@ -8,6 +8,7 @@ import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconcilia
 import tech.kayys.numou.developer.apicatalog.application.port.PreparedReconciliationPageStore;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Objects;
@@ -25,21 +26,30 @@ public final class ArtifactReconciliationWorker {
     private final PreparedReconciliationPageStore preparedPages;
     private final ArtifactReconciliationOrchestrator orchestrator;
     private final ReconciliationRetryPolicy retryPolicy;
+    private final Clock clock;
 
     public ArtifactReconciliationWorker(ArtifactReconciliationLedger ledger,
             PreparedReconciliationPageStore preparedPages,
             ArtifactReconciliationOrchestrator orchestrator) {
-        this(ledger, preparedPages, orchestrator, new ReconciliationRetryPolicy());
+        this(ledger, preparedPages, orchestrator, new ReconciliationRetryPolicy(), Clock.systemUTC());
     }
 
     public ArtifactReconciliationWorker(ArtifactReconciliationLedger ledger,
             PreparedReconciliationPageStore preparedPages,
             ArtifactReconciliationOrchestrator orchestrator,
             ReconciliationRetryPolicy retryPolicy) {
+        this(ledger, preparedPages, orchestrator, retryPolicy, Clock.systemUTC());
+    }
+
+    public ArtifactReconciliationWorker(ArtifactReconciliationLedger ledger,
+            PreparedReconciliationPageStore preparedPages,
+            ArtifactReconciliationOrchestrator orchestrator,
+            ReconciliationRetryPolicy retryPolicy, Clock clock) {
         this.ledger = Objects.requireNonNull(ledger);
         this.preparedPages = Objects.requireNonNull(preparedPages);
         this.orchestrator = Objects.requireNonNull(orchestrator);
         this.retryPolicy = Objects.requireNonNull(retryPolicy);
+        this.clock = Objects.requireNonNull(clock);
     }
 
     /**
@@ -67,14 +77,14 @@ public final class ArtifactReconciliationWorker {
                     }
                     if (snapshot.completeForMode()) {
                         return orchestrator.completeIfReady(tenant, runId, snapshot.revision(),
-                                        now, token)
+                                        clock.instant(), token)
                                 .map(completed -> new WorkResult(completed, false, false));
                     }
                     return preparedPages.findPending(tenant, runId).flatMap(pending -> {
                         if (pending.isPresent()) {
                             PageCommit recovered = rebase(pending.get(), snapshot.revision());
                             return orchestrator.commitPreparedPage(tenant, token, recovered)
-                                    .flatMap(ignored -> finishOrRelease(tenant, runId, token, now, true, true));
+                                    .flatMap(ignored -> finishOrRelease(tenant, runId, token, true, true));
                         }
                         var source = orchestrator.nextSource(snapshot);
                         if (source == null) {
@@ -88,30 +98,31 @@ public final class ArtifactReconciliationWorker {
                                         cursor, key, pageSize, now)
                                 .flatMap(page -> preparedPages.save(tenant, page).replaceWith(page))
                                 .flatMap(page -> orchestrator.commitPreparedPage(tenant, token, page))
-                                .flatMap(ignored -> finishOrRelease(tenant, runId, token, now, true, false));
+                                .flatMap(ignored -> finishOrRelease(tenant, runId, token, true, false));
                     });
                 }).onFailure().recoverWithUni(failure ->
                         ledger.findRetryState(tenant, runId)
                                 .flatMap(retryState -> {
+                                    Instant failedAt = clock.instant();
                                     var decision = retryPolicy.decide(runId, retryState.consecutiveFailures(),
-                                            failure, now);
+                                            failure, failedAt);
                                     return ledger.recordFailure(tenant, runId, token, decision.failureCode(),
-                                            decision.retryAt(), decision.terminal(), now);
+                                            decision.retryAt(), decision.terminal(), failedAt);
                                 })
                                 .onFailure().recoverWithNull()
                                 .chain(() -> Uni.createFrom().failure(failure))));
     }
 
     private Uni<WorkResult> finishOrRelease(TenantId tenant, UUID runId, UUID token,
-            Instant now, boolean committed, boolean recovered) {
-        return ledger.recordSuccess(tenant, runId, token, now)
+            boolean committed, boolean recovered) {
+        return ledger.recordSuccess(tenant, runId, token, clock.instant())
                 .chain(() -> ledger.find(tenant, runId)).flatMap(snapshot -> {
             if (snapshot.state() == RunState.RUNNING && snapshot.completeForMode()) {
-                return orchestrator.completeIfReady(tenant, runId, snapshot.revision(), now, token)
+                return orchestrator.completeIfReady(tenant, runId, snapshot.revision(), clock.instant(), token)
                         .map(done -> new WorkResult(done, committed, recovered));
             }
             if (snapshot.state() == RunState.RUNNING) {
-                return ledger.releaseLease(tenant, runId, token, now)
+                return ledger.releaseLease(tenant, runId, token, clock.instant())
                         .chain(() -> ledger.find(tenant, runId))
                         .map(afterRelease -> new WorkResult(afterRelease, committed, recovered));
             }
