@@ -221,6 +221,7 @@ public class ApiCatalogResource {
     public Uni<ReconciliationRunsResponse> listReconciliationRuns(
             @QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("25") int size) {
+        validateReconciliationPage(page, size);
         var context = executionContexts.current();
         var tenant = context.requireTenant();
         return catalogAuthorization.requireCanRead(context, tenant)
@@ -247,6 +248,9 @@ public class ApiCatalogResource {
             @QueryParam("state") String state,
             @QueryParam("page") @DefaultValue("0") int page,
             @QueryParam("size") @DefaultValue("25") int size) {
+        validateReconciliationPage(page, size);
+        if (state != null && !List.of("OPEN", "ACKNOWLEDGED", "RESOLVED", "FALSE_POSITIVE").contains(state))
+            throw new BadRequestException("state must be OPEN, ACKNOWLEDGED, RESOLVED or FALSE_POSITIVE");
         var context = executionContexts.current();
         var tenant = context.requireTenant();
         return catalogAuthorization.requireCanRead(context, tenant)
@@ -277,6 +281,12 @@ public class ApiCatalogResource {
     public Uni<Response> markReconciliationFindingFalsePositive(@PathParam("findingId") UUID findingId,
                                                                  @Valid FindingDispositionRequest request) {
         return updateReconciliationFinding(findingId, FindingDisposition.FALSE_POSITIVE, request);
+    }
+
+
+    private static void validateReconciliationPage(int page, int size) {
+        if (page < 0 || size < 1 || size > 100)
+            throw new BadRequestException("page must be non-negative and size must be between 1 and 100");
     }
 
     private Uni<Response> updateReconciliationFinding(UUID findingId, FindingDisposition disposition,
