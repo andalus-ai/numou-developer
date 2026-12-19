@@ -144,6 +144,29 @@ class PostgresApiProductRepositoryTest {
   assertThat(store.findPending(tenant,runId).await().indefinitely()).isEmpty();
  }
 
+ @Test void reconciliationOperationalSnapshotIsTenantScopedAndReportsDueAndLeaseState(){
+  TenantId tenant=TenantId.generate(), otherTenant=TenantId.generate();
+  UUID runId=UUID.randomUUID();
+  Instant now=Instant.now();
+  var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.FULL,
+    "operations-test","ops-snapshot",now)).await().indefinitely();
+  UUID token=UUID.randomUUID();
+  ledger.claimLease(tenant,runId,"operations-test",token,now,now.plus(Duration.ofMinutes(2)))
+    .await().indefinitely();
+  var snapshots=new PostgresReconciliationOperationalSnapshot(transactions);
+  var own=snapshots.capture(tenant,now.plusSeconds(1)).await().indefinitely();
+  var other=snapshots.capture(otherTenant,now.plusSeconds(1)).await().indefinitely();
+  assertThat(own.dueRunCount()).isEqualTo(1);
+  assertThat(own.activeLeaseCount()).isEqualTo(1);
+  assertThat(own.expiredLeaseCount()).isZero();
+  assertThat(own.pendingPreparedPageCount()).isZero();
+  assertThat(other.dueRunCount()).isZero();
+  assertThat(other.activeLeaseCount()).isZero();
+  assertThat(other.pendingPreparedPageCount()).isZero();
+ }
+
 @Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
   TenantId tenant=TenantId.generate();
   UUID runId=UUID.randomUUID(),findingId=UUID.randomUUID(),observationId=UUID.randomUUID();
