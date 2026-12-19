@@ -17,7 +17,7 @@ CREATE TABLE developer_api_artifact_reconciliation_prepared_pages (
         REFERENCES developer_api_artifact_reconciliation_runs(provider_tenant_id, run_id)
         ON DELETE RESTRICT,
     CONSTRAINT ck_developer_api_reconciliation_prepared_page_size
-        CHECK (pg_column_size(page_payload) <= 2097152)
+        CHECK (pg_column_size(page_payload) <= 8388608)
 );
 
 CREATE INDEX ix_developer_api_reconciliation_prepared_page_pending
