@@ -17,6 +17,7 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.HexFormat;
 import java.util.Optional;
+import java.util.Objects;
 import java.util.UUID;
 
 /** PostgreSQL write-ahead store for exact, bounded page payloads. */
@@ -33,14 +34,61 @@ public final class PostgresPreparedReconciliationPageStore implements PreparedRe
     }
 
     @Override
-    public Uni<Void> save(TenantId tenant, PageCommit page) {
-        if (tenant == null || page == null) {
-            return Uni.createFrom().failure(new IllegalArgumentException("Tenant and prepared page are required"));
+    public Uni<Void> save(TenantId tenant, UUID fencingToken, PageCommit page) {
+        if (tenant == null || fencingToken == null || page == null) {
+            return Uni.createFrom().failure(new IllegalArgumentException("Tenant, fencing token and prepared page are required"));
         }
         try {
             String payload = mapper.writeValueAsString(page);
             String digest = evidenceDigest(page);
             return transactions.withTenant(tenant, connection -> {
+                // Lock the run row so lease takeover and competing prepared-page writes serialize.
+                try (PreparedStatement run = connection.prepareStatement("""
+                        SELECT revision, state, registry_cursor, storage_cursor, lease_token,
+                               lease_expires_at > clock_timestamp() AS lease_active
+                          FROM developer_api_artifact_reconciliation_runs
+                         WHERE provider_tenant_id=? AND run_id=?
+                         FOR UPDATE
+                        """)) {
+                    run.setObject(1, tenant.value());
+                    run.setObject(2, page.runId());
+                    try (ResultSet rows = run.executeQuery()) {
+                        if (!rows.next()) throw new IllegalArgumentException("Reconciliation run was not found");
+                        String cursor = page.source() == PageCommit.PageSource.REGISTRY
+                                ? rows.getString("registry_cursor") : rows.getString("storage_cursor");
+                        UUID activeToken = rows.getObject("lease_token", UUID.class);
+                        if (!"RUNNING".equals(rows.getString("state"))
+                                || rows.getLong("revision") != page.expectedRevision()
+                                || !fencingToken.equals(activeToken)
+                                || !rows.getBoolean("lease_active")
+                                || !Objects.equals(cursor, page.sourceCursor())) {
+                            throw new PostgresApiProductRepository.OptimisticLockException(
+                                    "Prepared page write is stale, unfenced, or no longer matches the source cursor");
+                        }
+                    }
+                }
+                try (PreparedStatement pending = connection.prepareStatement("""
+                        SELECT 1
+                          FROM developer_api_artifact_reconciliation_prepared_pages p
+                         WHERE p.provider_tenant_id=? AND p.run_id=?
+                           AND NOT (p.source=? AND p.idempotency_key=?)
+                           AND NOT EXISTS (
+                               SELECT 1 FROM developer_api_artifact_reconciliation_page_receipts r
+                                WHERE r.provider_tenant_id=p.provider_tenant_id
+                                  AND r.run_id=p.run_id AND r.source=p.source
+                                  AND r.idempotency_key=p.idempotency_key
+                           )
+                         LIMIT 1
+                        """)) {
+                    pending.setObject(1, tenant.value());
+                    pending.setObject(2, page.runId());
+                    pending.setString(3, page.source().name());
+                    pending.setString(4, page.idempotencyKey());
+                    try (ResultSet rows = pending.executeQuery()) {
+                        if (rows.next()) throw new IllegalStateException(
+                                "Another prepared reconciliation page is already pending for this run");
+                    }
+                }
                 try (PreparedStatement insert = connection.prepareStatement("""
                         INSERT INTO developer_api_artifact_reconciliation_prepared_pages
                             (provider_tenant_id, run_id, source, idempotency_key,
