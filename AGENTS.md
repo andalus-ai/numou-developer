@@ -51,4 +51,10 @@
 - A pending page is considered committed only when its matching immutable page receipt exists. Do not mutate/delete prepared payloads; receipt existence is the completion marker.
 - Keep lease duration bounded (maximum five minutes in the application worker). Provider retry pacing/backoff belongs to the tenant scheduler; provider failures must not advance cursors or synthesize findings.
 - The CI dependency bootstrap installs the checked-out numou-bom before building external capability contracts; this avoids falling back to the private GitHub Packages endpoint for the snapshot BOM.
-- Next: add scheduler-owned bounded retry/backoff, lease-expiry takeover tests, and operator visibility for pending prepared pages and lease ownership.
+- M5l-k: the host tenant dispatcher invokes ArtifactReconciliationScheduler.dispatchDue with one trusted tenant, owner, bounded page size, and bounded run batch. API Catalog never enumerates tenants or bypasses RLS.
+- Due-run selection is tenant-scoped, deterministic, bounded to 50 runs, and excludes active leases. Each run is still claimed with a fresh fencing token before one page is processed.
+- Persist consecutive failure count, next_attempt_at, last failure code/time on the run. Retry decisions use deterministic per-run jitter, exponential backoff from five seconds capped at fifteen minutes, and a maximum of eight consecutive failures.
+- Classify permanent input/configuration and SQL integrity/auth/schema errors as terminal PARTIAL; transient provider/network/availability failures retry. Never persist exception messages, credentials, raw provider responses, or tenant IDs in metrics.
+- A failed fenced worker records retry state and expires its own lease atomically. A successful page clears consecutive failures; the next dispatch resumes from the durable cursors or prepared page.
+- A tenant dispatcher may run multiple independent tenant invocations, but each dispatchDue call is sequential and bounded. Do not use one global RLS-bypassing query to discover tenants.
+- Next: wire the host platform's tenant scheduler to dispatchDue, add lease/rate-limit observability and operator visibility, and reconcile PR #9/#10 dependency order before merging the milestone chain.
