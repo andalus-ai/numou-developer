@@ -96,7 +96,7 @@ public final class ArtifactReconciliationWorker {
                         String key = UUID.randomUUID().toString();
                         return orchestrator.prepareNextPage(tenant, runId, source, snapshot.revision(),
                                         cursor, key, pageSize, now)
-                                .flatMap(page -> preparedPages.save(tenant, page).replaceWith(page))
+                                .flatMap(page -> preparedPages.save(tenant, token, page).replaceWith(page))
                                 .flatMap(page -> orchestrator.commitPreparedPage(tenant, token, page))
                                 .flatMap(ignored -> finishOrRelease(tenant, runId, token, true, false));
                     });
