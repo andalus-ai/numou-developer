@@ -47,6 +47,7 @@
 - M5l-j: persist the complete prepared PageCommit in an immutable, tenant-RLS-protected PostgreSQL write-ahead table before attempting its ledger commit. The row remains pending until the matching source-scoped page receipt exists.
 - Prepared-page identity is tenant + run + source + idempotency key. Reusing a key with different evidence must fail. expectedRevision is a concurrency precondition, not evidence; a takeover may rebase only that field after claiming a fresh lease token.
 - A worker invocation is tenant-scoped and processes at most one page. The tenant dispatcher must supply the trusted tenant/run; never enumerate tenants or bypass RLS in the API Catalog worker.
+- Prepared-page writes must carry the active worker fencing token and atomically lock/validate the RUNNING run's revision, lease expiry and selected source cursor before insert. Serialize writes per run and reject a second distinct pending page.
 - Worker recovery first checks for a pending prepared page and reuses it. Only when none exists may it fetch and compare a new provider page. Persist the prepared payload before calling the fenced ledger commit.
 - A pending page is considered committed only when its matching immutable page receipt exists. Do not mutate/delete prepared payloads; receipt existence is the completion marker.
 - Keep lease duration bounded (maximum five minutes in the application worker). Provider retry pacing/backoff belongs to the tenant scheduler; provider failures must not advance cursors or synthesize findings.
