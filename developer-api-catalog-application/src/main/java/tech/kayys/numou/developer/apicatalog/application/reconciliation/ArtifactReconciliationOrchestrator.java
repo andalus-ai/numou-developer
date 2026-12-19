@@ -224,7 +224,8 @@ public final class ArtifactReconciliationOrchestrator {
                     return new PageCommit(runId, revision, PageSource.REGISTRY, idempotencyKey,
                             cursor, page.continuationCursor(), page.continuationCursor() == null,
                             page.artifacts().size(), findings, observedAt);
-                }));
+                });
+        });
     }
 
     private Uni<Map<String, StorageArtifactEntry>> headSequentially(TenantId tenant,
