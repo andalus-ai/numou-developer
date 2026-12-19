@@ -7,6 +7,7 @@ import io.smallrye.mutiny.Uni;
 import jakarta.enterprise.context.ApplicationScoped;
 import jakarta.inject.Inject;
 import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource;
 import tech.kayys.numou.developer.apicatalog.application.port.PreparedReconciliationPageStore;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
@@ -54,7 +55,7 @@ public final class PostgresPreparedReconciliationPageStore implements PreparedRe
                     run.setObject(2, page.runId());
                     try (ResultSet rows = run.executeQuery()) {
                         if (!rows.next()) throw new IllegalArgumentException("Reconciliation run was not found");
-                        String cursor = page.source() == PageCommit.PageSource.REGISTRY
+                        String cursor = page.source() == PageSource.REGISTRY
                                 ? rows.getString("registry_cursor") : rows.getString("storage_cursor");
                         UUID activeToken = rows.getObject("lease_token", UUID.class);
                         if (!"RUNNING".equals(rows.getString("state"))
