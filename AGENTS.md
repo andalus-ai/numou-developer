@@ -53,7 +53,7 @@
 - Keep lease duration bounded (maximum five minutes in the application worker). Provider retry pacing/backoff belongs to the tenant scheduler; provider failures must not advance cursors or synthesize findings.
 - M5l-k: the host tenant dispatcher invokes ArtifactReconciliationScheduler.dispatchDue with one trusted tenant, owner, bounded page size, and bounded run batch. API Catalog never enumerates tenants or bypasses RLS.
 - Due-run selection is tenant-scoped, deterministic, bounded to 50 runs, and excludes active leases. Each run is still claimed with a fresh fencing token before one page is processed.
-- Persist consecutive failure count, next_attempt_at, last failure code/time on the run. Retry decisions use deterministic per-run jitter, exponential backoff from five seconds capped at fifteen minutes, and a maximum of eight consecutive failures.
+- Persist consecutive failure count, next_attempt_at, last failure code/time on the run. Retry decisions use deterministic per-run jitter, exponential backoff from five seconds capped at fifteen minutes, and a maximum of ten consecutive failures.
 - Classify permanent input/configuration and SQL integrity/auth/schema errors as terminal; use FAILED when no page evidence exists and PARTIAL after committed evidence. Transient provider/network/availability failures retry.
 - A failed fenced worker records retry state and expires its own lease atomically. A successful page clears consecutive failures; the next dispatch resumes from durable cursors or the prepared page.
 - A tenant dispatcher may run multiple independent tenant invocations, but each dispatchDue call is sequential and bounded. Do not use one global RLS-bypassing query to discover tenants.
