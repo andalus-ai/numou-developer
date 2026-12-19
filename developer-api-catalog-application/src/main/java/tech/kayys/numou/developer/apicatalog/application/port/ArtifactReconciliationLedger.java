@@ -80,10 +80,10 @@ public interface ArtifactReconciliationLedger {
     Uni<RunSnapshot> find(TenantId tenant, UUID runId);
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
 
-    record WorkerLease(UUID runId, String owner, UUID fencingToken, Instant expiresAt) {
+    record WorkerLease(UUID runId, String owner, UUID fencingToken, Instant expiresAt, long revision) {
         public WorkerLease {
             if (runId == null || owner == null || owner.isBlank() || owner.length() > 160
-                    || fencingToken == null || expiresAt == null) {
+                    || fencingToken == null || expiresAt == null || revision < 1) {
                 throw new IllegalArgumentException("Invalid reconciliation worker lease");
             }
         }
