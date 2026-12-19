@@ -228,7 +228,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                        pages_inspected=pages_inspected+1,
                        objects_inspected=objects_inspected+?, revision=revision+1
                  WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
-                   AND ((lease_token IS NULL AND CAST(? AS UUID) IS NULL) OR (lease_token=? AND lease_expires_at > ?))
+                   AND ((lease_token IS NULL AND CAST(? AS UUID) IS NULL) OR (lease_token=? AND lease_expires_at > clock_timestamp()))
                  RETURNING revision
                 """)) {
             statement.setString(1, page.continuationCursor());
@@ -246,7 +246,6 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
             statement.setObject(13, page.runId());
             statement.setLong(14, page.expectedRevision());
             statement.setObject(15, fencingToken); statement.setObject(16, fencingToken);
-            statement.setTimestamp(17, Timestamp.from(page.observedAt()));
             try (ResultSet rows = statement.executeQuery()) {
                 if (!rows.next()) {
                     throw new PostgresApiProductRepository.OptimisticLockException(
