@@ -101,4 +101,6 @@ public interface ArtifactReconciliationLedger {
     Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page);
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
                      String failureCode, Instant completedAt);
+    Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
+                     String failureCode, Instant completedAt, UUID fencingToken);
 }
