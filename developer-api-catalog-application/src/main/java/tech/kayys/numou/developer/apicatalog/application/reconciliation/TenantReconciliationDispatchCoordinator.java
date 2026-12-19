@@ -35,6 +35,7 @@ public final class TenantReconciliationDispatchCoordinator {
     private final Set<TenantId> active = new HashSet<>();
     private final List<UniEmitter<? super Void>> drainWaiters = new ArrayList<>();
     private boolean accepting = true;
+    private boolean pumping;
 
     public TenantReconciliationDispatchCoordinator(int maxConcurrentTenants, int maxPendingTenants) {
         if (maxConcurrentTenants < 1 || maxConcurrentTenants > 256
@@ -122,6 +123,10 @@ public final class TenantReconciliationDispatchCoordinator {
     private void startReady() {
         List<Ticket> starts = new ArrayList<>();
         synchronized (lock) {
+            // Prevent a synchronously completed Uni from recursively pumping the queue while
+            // this batch is still being launched; otherwise later tickets can overtake peers.
+            if (pumping) return;
+            pumping = true;
             while (active.size() < maxConcurrentTenants && !pending.isEmpty()) {
                 var iterator = pending.entrySet().iterator();
                 var entry = iterator.next();
@@ -131,7 +136,18 @@ public final class TenantReconciliationDispatchCoordinator {
                 starts.add(ticket);
             }
         }
-        starts.forEach(this::start);
+        try {
+            starts.forEach(this::start);
+        } finally {
+            synchronized (lock) {
+                pumping = false;
+            }
+        }
+        boolean more;
+        synchronized (lock) {
+            more = active.size() < maxConcurrentTenants && !pending.isEmpty();
+        }
+        if (more) startReady();
     }
 
     private void start(Ticket ticket) {
