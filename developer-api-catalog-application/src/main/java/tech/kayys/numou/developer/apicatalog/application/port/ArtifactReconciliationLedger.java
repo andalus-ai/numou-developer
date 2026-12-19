@@ -99,12 +99,18 @@ public interface ArtifactReconciliationLedger {
     default Uni<List<ScheduledRun>> findDueRuns(TenantId tenant, Instant now, int limit) {
         return Uni.createFrom().failure(new UnsupportedOperationException("Due-run scheduling is not supported"));
     }
-    Uni<RetryState> findRetryState(TenantId tenant, UUID runId);
+    default Uni<RetryState> findRetryState(TenantId tenant, UUID runId) {
+        return Uni.createFrom().item(new RetryState(0, Instant.EPOCH, null));
+    }
     /** Records a fenced failure and expires this worker's lease; terminal failures become PARTIAL. */
-    Uni<Void> recordFailure(TenantId tenant, UUID runId, UUID fencingToken, String failureCode,
-                            Instant retryAt, boolean terminal, Instant failedAt);
+    default Uni<Void> recordFailure(TenantId tenant, UUID runId, UUID fencingToken, String failureCode,
+                                    Instant retryAt, boolean terminal, Instant failedAt) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Durable retry state is not supported"));
+    }
     /** Clears consecutive failure state after a successfully committed page. */
-    Uni<Void> recordSuccess(TenantId tenant, UUID runId, UUID fencingToken, Instant succeededAt);
+    default Uni<Void> recordSuccess(TenantId tenant, UUID runId, UUID fencingToken, Instant succeededAt) {
+        return Uni.createFrom().voidItem();
+    }
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
 
     record WorkerLease(UUID runId, String owner, UUID fencingToken, Instant expiresAt, long revision) {
