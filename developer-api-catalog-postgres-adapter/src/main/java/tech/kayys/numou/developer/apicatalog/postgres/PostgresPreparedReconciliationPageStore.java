@@ -11,7 +11,6 @@ import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconcilia
 import tech.kayys.numou.developer.apicatalog.application.port.PreparedReconciliationPageStore;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
-import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.sql.PreparedStatement;
@@ -152,7 +151,7 @@ public final class PostgresPreparedReconciliationPageStore implements PreparedRe
                 query.setObject(1, tenant.value());
                 query.setObject(2, runId);
                 try (ResultSet rows = query.executeQuery()) {
-                    if (!rows.next()) return Optional.empty();
+                    if (!rows.next()) return Optional.<PageCommit>empty();
                     try {
                         return Optional.of(mapper.readValue(rows.getString(1), PageCommit.class));
                     } catch (java.io.IOException failure) {
@@ -170,7 +169,7 @@ public final class PostgresPreparedReconciliationPageStore implements PreparedRe
             throw new IllegalArgumentException("Prepared page must serialize as a JSON object");
         }
         // expectedRevision is a concurrency precondition, not evidence. A takeover may rebase
-        // it after claiming a fresh fencing token without changing the prepared payload.
+        // it after claiming a fresh lease token without changing the prepared payload.
         object.remove("expectedRevision");
         byte[] canonical = mapper.writeValueAsBytes(object);
         try {
