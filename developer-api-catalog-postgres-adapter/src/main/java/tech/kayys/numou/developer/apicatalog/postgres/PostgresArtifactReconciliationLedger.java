@@ -125,7 +125,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                        SET lease_expires_at=?, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
                        AND lease_token=? AND lease_expires_at > ?
-                    RETURNING lease_owner, lease_token, lease_expires_at
+                    RETURNING lease_owner, lease_token, lease_expires_at, revision
                     """)) {
                 statement.setTimestamp(1, Timestamp.from(expiresAt)); statement.setObject(2, tenant.value());
                 statement.setObject(3, runId); statement.setObject(4, fencingToken);
@@ -134,7 +134,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
                             "Lease expired, was replaced, or run is terminal");
                     return new WorkerLease(runId, rows.getString(1), rows.getObject(2, UUID.class),
-                            rows.getTimestamp(3).toInstant());
+                            rows.getTimestamp(3).toInstant(), rows.getLong(4));
                 }
             }
         });
