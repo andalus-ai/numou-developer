@@ -87,7 +87,7 @@ class PostgresApiProductRepositoryTest {
   assertThat(reset.lastFailureCode()).isNull();
 
   ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
-    terminalRunId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.FULL,
+    terminalRunId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY,
     "scheduler-test","terminal-retry",now)).await().indefinitely();
   UUID terminalToken=UUID.randomUUID();
   ledger.claimLease(tenant,terminalRunId,"retry-test-terminal",terminalToken,now,now.plus(Duration.ofMinutes(2)))
@@ -271,7 +271,7 @@ class PostgresApiProductRepositoryTest {
   assertThat(ledger.commitPage(tenant,firstToken,page1).await().indefinitely()).isEqualTo(3L);
   var renewed=ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(3),now.plusSeconds(60))
     .await().indefinitely();
-  assertThat(renewed.expiresAt()).isEqualTo(now.plusSeconds(60));
+  assertThat(renewed.expiresAt()).isEqualTo(now.plusSeconds(60).truncatedTo(ChronoUnit.MICROS));
   assertThat(renewed.revision()).isEqualTo(4L);
   ledger.releaseLease(tenant,runId,firstToken,now.plusSeconds(4)).await().indefinitely();
   UUID secondToken=UUID.randomUUID();
