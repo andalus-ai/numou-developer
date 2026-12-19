@@ -151,7 +151,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                            completed_at=CASE WHEN ? THEN ? ELSE completed_at END,
                            lease_owner=CASE WHEN ? THEN NULL ELSE lease_owner END,
                            lease_token=CASE WHEN ? THEN NULL ELSE lease_token END,
-                           lease_expires_at=clock_timestamp(),
+                           lease_expires_at=CASE WHEN ? THEN NULL ELSE clock_timestamp() END,
                            revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
                        AND lease_token=? AND lease_expires_at > clock_timestamp()
@@ -166,9 +166,10 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                 statement.setTimestamp(8, Timestamp.from(failedAt));
                 statement.setBoolean(9, terminal);
                 statement.setBoolean(10, terminal);
-                statement.setObject(11, tenant.value());
-                statement.setObject(12, runId);
-                statement.setObject(13, fencingToken);
+                statement.setBoolean(11, terminal);
+                statement.setObject(12, tenant.value());
+                statement.setObject(13, runId);
+                statement.setObject(14, fencingToken);
                 if (statement.executeUpdate() != 1) {
                     throw new PostgresApiProductRepository.OptimisticLockException(
                             "Cannot record failure after lease expiry, replacement, or run termination");
