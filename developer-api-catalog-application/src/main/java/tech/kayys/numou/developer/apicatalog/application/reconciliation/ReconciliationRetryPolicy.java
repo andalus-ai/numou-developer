@@ -9,7 +9,7 @@ import java.util.UUID;
 
 /** Deterministic bounded retry policy; never persists exception messages or provider payloads. */
 public final class ReconciliationRetryPolicy {
-    public static final int MAX_ATTEMPTS = 8;
+    public static final int MAX_ATTEMPTS = 10;
     public static final Duration BASE_DELAY = Duration.ofSeconds(5);
     public static final Duration MAX_DELAY = Duration.ofMinutes(15);
 
