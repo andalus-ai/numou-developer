@@ -79,6 +79,18 @@ Leased workers must use the token-aware `commitPage` or `commitPreparedPage` ove
 
 The CI dependency bootstrap now uses `-Dmaven.test.skip=true` when installing checked-out upstream Security, Identity and Document contracts. The prior `-DskipTests` still ran `testCompile` and failed in an upstream Identity test (`PersonProfileTest`, String passed where boolean was expected), before Developer Platform compilation. The Developer Platform's own `mvn verify` remains test-enabled.
 
+## M5l-j — crash-safe worker and prepared-page write-ahead store
+
+Migration V10 adds an immutable, tenant-RLS-protected prepared-page table. Before a worker commits a page to the reconciliation ledger, it stores the complete bounded PageCommit payload as JSONB with a SHA-256 evidence digest. Prepared rows are never updated or deleted. A row is considered consumed only when the matching immutable source-specific page receipt exists.
+
+The digest excludes expectedRevision because it is a concurrency precondition rather than evidence. After an expired lease is taken over, a new worker may rebase only expectedRevision to the newly claimed run revision; source, input cursor, idempotency key, findings, continuation cursor, completion flag, counts and observation time remain unchanged. A repeated source/key with different evidence is rejected.
+
+ArtifactReconciliationWorker.runOnePage is an explicit tenant-scoped worker entry point. The tenant dispatcher supplies the trusted tenant and run; this worker does not enumerate tenants or bypass RLS. Each invocation claims a fresh fencing token, processes at most one page, persists the prepared payload before commit, then releases the lease or completes the run. Recovery checks for a pending prepared page before contacting providers. Provider errors do not create findings or advance progress.
+
+Lease duration is bounded to five minutes by the application worker. Retry pacing/backoff is intentionally owned by the tenant scheduler that invokes this worker; an expired lease is the recovery boundary after a process crash. This milestone supplies the crash-safe one-page worker primitive, not a global cross-tenant scheduler.
+
+The CI workflow now installs the checked-out shared Numou BOM before installing downstream Security, Identity and Document contracts. This avoids the private GitHub Packages snapshot BOM resolution that previously failed with HTTP 401.
+
 ## Remaining work
 
 1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
