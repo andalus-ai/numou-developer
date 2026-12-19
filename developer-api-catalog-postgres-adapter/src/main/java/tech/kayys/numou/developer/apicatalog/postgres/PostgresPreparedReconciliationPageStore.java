@@ -104,7 +104,11 @@ public final class PostgresPreparedReconciliationPageStore implements PreparedRe
                 query.setObject(2, runId);
                 try (ResultSet rows = query.executeQuery()) {
                     if (!rows.next()) return Optional.empty();
-                    return Optional.of(mapper.readValue(rows.getString(1), PageCommit.class));
+                    try {
+                        return Optional.of(mapper.readValue(rows.getString(1), PageCommit.class));
+                    } catch (java.io.IOException failure) {
+                        throw new IllegalStateException("Stored prepared reconciliation page is invalid", failure);
+                    }
                 }
             }
         }).onFailure().transform(failure -> failure instanceof RuntimeException
