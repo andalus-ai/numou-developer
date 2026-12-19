@@ -5,6 +5,7 @@ import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconcilia
 import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScheduledRun;
 import tech.kayys.numou.foundation.domain.tenant.TenantId;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -27,11 +28,18 @@ public final class ArtifactReconciliationScheduler {
 
     private final ArtifactReconciliationLedger ledger;
     private final ArtifactReconciliationWorker worker;
+    private final Clock clock;
 
     public ArtifactReconciliationScheduler(ArtifactReconciliationLedger ledger,
                                            ArtifactReconciliationWorker worker) {
+        this(ledger, worker, Clock.systemUTC());
+    }
+
+    public ArtifactReconciliationScheduler(ArtifactReconciliationLedger ledger,
+                                           ArtifactReconciliationWorker worker, Clock clock) {
         this.ledger = Objects.requireNonNull(ledger);
         this.worker = Objects.requireNonNull(worker);
+        this.clock = Objects.requireNonNull(clock);
     }
 
     public Uni<DispatchResult> dispatchDue(TenantId tenant, String owner, Instant now,
@@ -59,7 +67,10 @@ public final class ArtifactReconciliationScheduler {
 
         ScheduledRun candidate = due.get(index);
         String workerOwner = owner + ":" + candidate.runId();
-        return worker.runOnePage(tenant, candidate.runId(), workerOwner, now, leaseDuration, pageSize)
+        // A bounded batch may take longer than one lease interval. Obtain a fresh instant
+        // for each claim rather than reusing the batch-selection timestamp.
+        Instant workerNow = clock.instant();
+        return worker.runOnePage(tenant, candidate.runId(), workerOwner, workerNow, leaseDuration, pageSize)
                 .map(result -> new DispatchItem(candidate.runId(), result.pageCommitted(),
                         result.recoveredPreparedPage(), null))
                 .onFailure().recoverWithItem(failure ->
