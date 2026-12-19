@@ -61,7 +61,7 @@ public final class TenantReconciliationDispatchCoordinator {
                 } else if (active.contains(tenant) || pending.containsKey(tenant)) {
                     emitter.fail(new IllegalStateException("A reconciliation dispatch is already queued or active for this tenant"));
                     return;
-                } else if (pending.size() >= maxPendingTenants && active.size() >= maxConcurrentTenants) {
+                } else if (pending.size() >= maxPendingTenants) {
                     emitter.fail(new DispatchBackpressureException("Tenant reconciliation dispatch queue is full"));
                     return;
                 } else {
