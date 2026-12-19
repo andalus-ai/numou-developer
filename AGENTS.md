@@ -38,4 +38,8 @@
 - Do not terminalize a run in the same request that commits its final page. Keep page receipt replay possible while RUNNING; use completeIfReady as a separate idempotent operation.
 - For crash-safe page processing, persist the complete PageCommit returned by prepareNextPage before commitPreparedPage. Replay that exact payload after ambiguous commit; do not re-fetch provider data as a substitute.
 - Every page retry must reuse the original expected revision, input source cursor, source and idempotency key. A fresh step uses the committed revision and returned cursor.
-- Next: authenticated run/finding read APIs, attributable operator actions, scheduling/lease ownership, and expanded concurrency/RLS tests.
+- M5l-h: expose tenant-scoped run history/detail and run-associated finding queries; authorize reads with the existing API Catalog read policy and operator actions with the existing manage policy.
+- Reconciliation finding acknowledgement/resolution/false-positive actions must derive actor and tenant from trusted ExecutionContext, require a non-anonymous actor and a bounded reason, and preserve separate acknowledgement versus resolution attribution.
+- Finding disposition updates are conditional state transitions (OPEN -> ACKNOWLEDGED; OPEN or ACKNOWLEDGED -> RESOLVED/FALSE_POSITIVE). They must never mutate artifact lifecycle or observations.
+- Run/finding list endpoints must cap page size and apply tenant scoping in SQL in addition to PostgreSQL RLS.
+- Next: Testcontainers coverage for operator state transitions, tenant isolation, concurrent updates, and audit/history; then scheduling/lease ownership.
