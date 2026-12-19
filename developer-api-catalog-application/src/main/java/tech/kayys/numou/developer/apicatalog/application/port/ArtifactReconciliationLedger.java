@@ -76,8 +76,41 @@ public interface ArtifactReconciliationLedger {
         }
     }
 
+    record ScheduledRun(UUID runId, Instant nextAttemptAt, int consecutiveFailures) {
+        public ScheduledRun {
+            if (runId == null || nextAttemptAt == null || consecutiveFailures < 0) {
+                throw new IllegalArgumentException("Invalid scheduled reconciliation run");
+            }
+        }
+    }
+
+    record RetryState(int consecutiveFailures, Instant nextAttemptAt, String lastFailureCode) {
+        public RetryState {
+            if (consecutiveFailures < 0 || nextAttemptAt == null
+                    || (lastFailureCode != null && lastFailureCode.length() > 120)) {
+                throw new IllegalArgumentException("Invalid reconciliation retry state");
+            }
+        }
+    }
+
     Uni<Void> start(TenantId tenant, RunStart run);
     Uni<RunSnapshot> find(TenantId tenant, UUID runId);
+    /** Returns only due RUNNING runs inside the supplied tenant and within a strict batch bound. */
+    default Uni<List<ScheduledRun>> findDueRuns(TenantId tenant, Instant now, int limit) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Due-run scheduling is not supported"));
+    }
+    default Uni<RetryState> findRetryState(TenantId tenant, UUID runId) {
+        return Uni.createFrom().item(new RetryState(0, Instant.EPOCH, null));
+    }
+    /** Records a fenced failure and expires this worker's lease; terminal failures become PARTIAL. */
+    default Uni<Void> recordFailure(TenantId tenant, UUID runId, UUID fencingToken, String failureCode,
+                                    Instant retryAt, boolean terminal, Instant failedAt) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Durable retry state is not supported"));
+    }
+    /** Clears consecutive failure state after a successfully committed page. */
+    default Uni<Void> recordSuccess(TenantId tenant, UUID runId, UUID fencingToken, Instant succeededAt) {
+        return Uni.createFrom().voidItem();
+    }
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
 
     record WorkerLease(UUID runId, String owner, UUID fencingToken, Instant expiresAt, long revision) {
