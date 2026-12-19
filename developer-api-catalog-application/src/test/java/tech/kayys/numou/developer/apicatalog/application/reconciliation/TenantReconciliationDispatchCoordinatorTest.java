@@ -130,12 +130,12 @@ class TenantReconciliationDispatchCoordinatorTest {
 
         var drained = new CompletableFuture<Void>();
         coordinator.drained().subscribe().with(ignored -> drained.complete(null), drained::completeExceptionally);
-        assertThat(drained).isNotCompleted();
+        assertThat(drained.isDone()).isFalse();
 
         firstGate.complete(result());
         assertThat(coordinator.activeTenantCount()).isEqualTo(1);
         secondGate.complete(result());
-        assertThat(drained).isCompleted();
+        assertThat(drained.isDone()).isTrue();
         assertThat(coordinator.isAccepting()).isFalse();
         assertThat(coordinator.pendingTenantCount()).isZero();
     }
