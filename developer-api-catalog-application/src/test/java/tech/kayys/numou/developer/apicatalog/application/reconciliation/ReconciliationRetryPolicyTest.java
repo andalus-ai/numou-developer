@@ -18,12 +18,15 @@ class ReconciliationRetryPolicyTest {
     void transientFailuresUseIncreasingButCappedDeterministicDelay() {
         var first = policy.decide(RUN, 0, new IOException("provider timeout"), NOW);
         var second = policy.decide(RUN, 1, new IOException("provider timeout"), NOW);
-        var capped = policy.decide(RUN, 7, new IOException("provider timeout"), NOW);
+        var capped = policy.decide(RUN, 8, new IOException("provider timeout"), NOW);
+        var terminal = policy.decide(RUN, 9, new IOException("provider timeout"), NOW);
 
         assertThat(first.terminal()).isFalse();
         assertThat(second.terminal()).isFalse();
         assertThat(second.retryAt()).isAfter(first.retryAt());
-        assertThat(capped.terminal()).isTrue();
+        assertThat(capped.terminal()).isFalse();
+        assertThat(java.time.Duration.between(NOW, capped.retryAt())).isEqualTo(ReconciliationRetryPolicy.MAX_DELAY);
+        assertThat(terminal.terminal()).isTrue();
         assertThat(first.failureCode()).isEqualTo("IO_EXCEPTION");
         assertThat(policy.decide(RUN, 0, new IOException("another message"), NOW).retryAt())
                 .isEqualTo(first.retryAt());
