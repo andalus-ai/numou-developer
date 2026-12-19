@@ -86,7 +86,7 @@ The Developer Platform CI now installs the shared `numou-bom` from the pinned Nu
 
 ## M5l-j — crash-safe worker and prepared-page write-ahead store
 
-Migration V10 adds an immutable, tenant-RLS-protected prepared-page table. Before a worker commits a page to the reconciliation ledger, it stores the complete bounded PageCommit payload as JSONB with a SHA-256 evidence digest. Prepared rows are never updated or deleted. A row is considered consumed only when the matching immutable source-specific page receipt exists.
+Migration V10 adds an immutable, tenant-RLS-protected prepared-page table. Before a worker commits a page to the reconciliation ledger, it stores the complete bounded PageCommit payload as JSONB with a SHA-256 evidence digest. The write carries the worker fencing token and locks the run row while validating RUNNING state, exact revision, unexpired lease and source cursor; a stale worker cannot leave an orphaned prepared page after lease takeover. Only one distinct pending prepared page is allowed per run. Prepared rows are never updated or deleted. A row is considered consumed only when the matching immutable source-specific page receipt exists.
 
 The digest excludes expectedRevision because it is a concurrency precondition rather than evidence. After an expired lease is taken over, a new worker may rebase only expectedRevision to the newly claimed run revision; source, input cursor, idempotency key, findings, continuation cursor, completion flag, counts and observation time remain unchanged. A repeated source/key with different evidence is rejected.
 
