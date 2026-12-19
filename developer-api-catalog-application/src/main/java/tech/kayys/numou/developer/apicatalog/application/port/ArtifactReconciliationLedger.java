@@ -78,6 +78,26 @@ public interface ArtifactReconciliationLedger {
 
     Uni<Void> start(TenantId tenant, RunStart run);
     Uni<RunSnapshot> find(TenantId tenant, UUID runId);
+
+    record RunPage(java.util.List<RunSnapshot> items, long total, int page, int size) {
+        public RunPage { items = java.util.List.copyOf(items); }
+    }
+    record FindingView(UUID findingId, String findingKey, String findingType, UUID productId,
+                       String apiVersion, String artifactReference, String expectedSha256,
+                       String observedSha256, Long expectedContentLength, Long observedContentLength,
+                       String observedContentType, Instant observedLastModified, String resolutionState,
+                       String acknowledgedActor, String acknowledgementReason, Instant acknowledgedAt,
+                       String resolutionActor, String resolutionReason, Instant resolvedAt,
+                       Instant firstSeenAt, Instant lastSeenAt, long observationCount) { }
+    record FindingPage(java.util.List<FindingView> items, long total, int page, int size) {
+        public FindingPage { items = java.util.List.copyOf(items); }
+    }
+    enum FindingDisposition { ACKNOWLEDGED, RESOLVED, FALSE_POSITIVE }
+
+    Uni<RunPage> listRuns(TenantId tenant, int page, int size);
+    Uni<FindingPage> listFindings(TenantId tenant, UUID runId, String resolutionState, int page, int size);
+    Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId, FindingDisposition disposition,
+                                      String actorReference, String reason, Instant occurredAt);
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
     Uni<Long> commitPage(TenantId tenant, PageCommit page);
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,

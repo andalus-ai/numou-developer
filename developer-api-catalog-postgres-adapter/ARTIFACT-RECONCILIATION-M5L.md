@@ -71,6 +71,12 @@ Migration V8 adds explicit `registry_complete` and `storage_complete` flags plus
 
 For FULL scans, `nextSource` alternates registry and storage pages using `last_page_source`, while allowing a completed source to be skipped. A run is marked COMPLETED only when every source required by its scan mode is explicitly complete. `terminate` supports deliberate PARTIAL, FAILED and CANCELLED outcomes; PARTIAL is rejected unless at least one page has committed. Provider failures are surfaced to the caller rather than silently terminalizing a run, allowing an operator/scheduler to retry or explicitly end the run as PARTIAL.
 
+## M5l-h — authenticated operator APIs
+
+The REST adapter exposes tenant-scoped reconciliation run list/detail and run-associated finding queries under the API Catalog resource. Read operations use the existing `ApiCatalogAuthorizationPort.requireCanRead`; acknowledgement, resolution and false-positive actions use `requireCanManage`. Tenant and actor are taken only from trusted `ExecutionContext`, never from request bodies. List sizes are bounded to 100 rows. Finding queries are scoped to findings observed by the selected run. Disposition changes are conditional transitions: OPEN to ACKNOWLEDGED, and OPEN/ACKNOWLEDGED to RESOLVED or FALSE_POSITIVE. Acknowledgement and resolution attribution remain separate, with a required reason and verified actor. These operations do not alter artifact lifecycle or append/edit observations.
+
+The Developer Platform CI now installs the shared `numou-bom` from the pinned Numou source checkout before building extracted capability reactors. The previous M5l-g workflow failed because `numou-security`'s root POM imported `numou-bom` from GitHub Packages (401) even though the BOM source was already checked out; installing only the framework reactor metadata did not install that BOM artifact. The updated workflow must be re-run and confirmed before treating the dependency chain as healthy.
+
 ## Remaining work
 
 1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
