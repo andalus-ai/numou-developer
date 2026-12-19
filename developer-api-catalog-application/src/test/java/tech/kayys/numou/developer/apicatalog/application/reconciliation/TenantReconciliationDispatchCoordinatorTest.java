@@ -57,6 +57,37 @@ class TenantReconciliationDispatchCoordinatorTest {
     }
 
     @Test
+    void synchronousCompletionsCannotLetLaterTenantsOvertakeQueuedPeers() {
+        var coordinator = new TenantReconciliationDispatchCoordinator(2, 4);
+        TenantId first = TenantId.generate();
+        TenantId second = TenantId.generate();
+        TenantId third = TenantId.generate();
+        TenantId fourth = TenantId.generate();
+        var started = new ArrayList<TenantId>();
+
+        coordinator.submit(first, tenant -> {
+            started.add(tenant);
+            return Uni.createFrom().item(result());
+        }).subscribe().with(ignored -> { });
+        coordinator.submit(second, tenant -> {
+            started.add(tenant);
+            return Uni.createFrom().item(result());
+        }).subscribe().with(ignored -> { });
+        coordinator.submit(third, tenant -> {
+            started.add(tenant);
+            return Uni.createFrom().item(result());
+        }).subscribe().with(ignored -> { });
+        coordinator.submit(fourth, tenant -> {
+            started.add(tenant);
+            return Uni.createFrom().item(result());
+        }).subscribe().with(ignored -> { });
+
+        assertThat(started).containsExactly(first, second, third, fourth);
+        assertThat(coordinator.activeTenantCount()).isZero();
+        assertThat(coordinator.pendingTenantCount()).isZero();
+    }
+
+    @Test
     void rejectsDuplicateTenantAndAppliesBoundedQueueBackpressure() {
         var coordinator = new TenantReconciliationDispatchCoordinator(1, 1);
         TenantId first = TenantId.generate();
