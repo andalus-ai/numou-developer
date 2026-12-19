@@ -81,6 +81,7 @@ class DocumentStorageApiArtifactDeletionAdapterTest {
                     || !value.key().objectId().equals(key.objectId())) return Optional.empty();
             return Optional.of(value);
         }
+        @Override public tech.kayys.numou.documents.storage.spi.StorageInventoryPage inventory(tech.kayys.numou.documents.storage.spi.StorageInventoryRequest request) { return new tech.kayys.numou.documents.storage.spi.StorageInventoryPage(java.util.List.of(), null); }
         @Override public boolean delete(StorageKey key) throws IOException {
             deletedKey.set(key);
             deleted.set(true);
