@@ -26,6 +26,7 @@
 - Use Java 21 and the shared Numou Framework Quarkus platform version. The framework parent currently manages Quarkus 4.0.2; do not add a competing local BOM/version override unless the shared framework migration requires it.
 - Keep pure domain/application modules framework-neutral.
 - Run the Developer Platform Maven reactor and PostgreSQL Testcontainers tests in CI. Do not report tests as passing unless the workflow confirms it.
+- For Mutiny callbacks returning generic empty optionals, use an explicit type witness (for example, `Optional.<PageCommit>empty()`) when the surrounding target type cannot be inferred by javac.
 
 ## M5l reconciliation implementation sequence
 - M5l-a: tenant-isolated run/finding/observation schema.
