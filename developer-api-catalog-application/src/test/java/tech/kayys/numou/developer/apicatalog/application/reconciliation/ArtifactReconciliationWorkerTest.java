@@ -61,7 +61,7 @@ class ArtifactReconciliationWorkerTest {
     }
 
     private static final class NoCallRegistry implements ApiArtifactRegistryInventory {
-        @Override public Uni<Page> inventory(TenantId tenant, int pageSize, String cursor) {
+        @Override public Uni<ApiArtifactRegistryInventory.Page> inventory(TenantId tenant, int pageSize, String cursor) {
             return Uni.createFrom().failure(new AssertionError("registry must not be re-fetched"));
         }
         @Override public Uni<Set<String>> findRegisteredReferences(TenantId tenant, java.util.Collection<String> refs) {
@@ -70,10 +70,10 @@ class ArtifactReconciliationWorkerTest {
     }
 
     private static final class NoCallStorage implements ApiArtifactStorageInventory {
-        @Override public Uni<Page> inventory(TenantId tenant, int pageSize, String cursor) {
+        @Override public Uni<ApiArtifactStorageInventory.Page> inventory(TenantId tenant, int pageSize, String cursor) {
             return Uni.createFrom().failure(new AssertionError("storage must not be re-fetched"));
         }
-        @Override public Uni<UniOptional> head(TenantId tenant, String reference) {
+        @Override public Uni<java.util.Optional<StorageArtifactEntry>> head(TenantId tenant, String reference) {
             return Uni.createFrom().failure(new AssertionError("storage HEAD must not be re-fetched"));
         }
     }
