@@ -228,6 +228,17 @@ public class ApiCatalogResource {
                 .map(result -> new ReconciliationRunsResponse(result.items(), result.total(), result.page(), result.size()));
     }
 
+
+    @GET
+    @Path("/artifact-reconciliation/runs/{runId}")
+    @Operation(summary = "Get a reconciliation run for the authenticated provider tenant")
+    public Uni<ArtifactReconciliationLedger.RunSnapshot> getReconciliationRun(@PathParam("runId") UUID runId) {
+        var context = executionContexts.current();
+        var tenant = context.requireTenant();
+        return catalogAuthorization.requireCanRead(context, tenant)
+                .chain(() -> reconciliationLedger.find(tenant, runId));
+    }
+
     @GET
     @Path("/artifact-reconciliation/runs/{runId}/findings")
     @Operation(summary = "List findings observed by a reconciliation run")
@@ -276,7 +287,6 @@ public class ApiCatalogResource {
         if ("anonymous".equals(actor)) throw new BadRequestException("A verified actor is required");
         return catalogAuthorization.requireCanManage(context, tenant)
                 .chain(() -> reconciliationLedger.updateFindingDisposition(tenant, findingId, disposition,
-                        disposition == FindingDisposition.ACKNOWLEDGED ? "OPEN" : "OPEN_OR_ACKNOWLEDGED",
                         actor, request.reason(), context.now()))
                 .replaceWith(Response.noContent().build());
     }
