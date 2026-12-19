@@ -97,7 +97,7 @@ class PostgresApiProductRepositoryTest {
   ledger.recordFailure(tenant,terminalRunId,terminalToken,"INVALID_PROVIDER_CONFIGURATION",now,true,now)
     .await().indefinitely();
   assertThat(ledger.find(tenant,terminalRunId).await().indefinitely().state())
-    .isEqualTo(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.PARTIAL);
+    .isEqualTo(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.FAILED);
  }
 
  @Test void preparedReconciliationPageIsDurableAndConsumedOnlyByMatchingReceipt(){
