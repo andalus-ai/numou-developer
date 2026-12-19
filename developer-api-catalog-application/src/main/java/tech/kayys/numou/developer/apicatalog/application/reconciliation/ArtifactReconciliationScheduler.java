@@ -52,11 +52,11 @@ public final class ArtifactReconciliationScheduler {
             return Uni.createFrom().failure(new IllegalArgumentException("Invalid reconciliation dispatch request"));
         }
         return ledger.findDueRuns(tenant, now, maxRuns)
-                .flatMap(due -> dispatchSequential(tenant, owner, now, leaseDuration, pageSize,
+                .flatMap(due -> dispatchSequential(tenant, owner, leaseDuration, pageSize,
                         due, 0, new ArrayList<>()));
     }
 
-    private Uni<DispatchResult> dispatchSequential(TenantId tenant, String owner, Instant now,
+    private Uni<DispatchResult> dispatchSequential(TenantId tenant, String owner,
             Duration leaseDuration, int pageSize, List<ScheduledRun> due, int index,
             List<DispatchItem> items) {
         if (index >= due.size()) {
@@ -77,7 +77,7 @@ public final class ArtifactReconciliationScheduler {
                         new DispatchItem(candidate.runId(), false, false, safeFailureCode(failure)))
                 .flatMap(item -> {
                     items.add(item);
-                    return dispatchSequential(tenant, owner, now, leaseDuration, pageSize, due, index + 1, items);
+                    return dispatchSequential(tenant, owner, leaseDuration, pageSize, due, index + 1, items);
                 });
     }
 
