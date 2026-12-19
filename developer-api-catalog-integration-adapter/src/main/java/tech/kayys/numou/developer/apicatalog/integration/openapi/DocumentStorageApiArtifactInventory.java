@@ -75,7 +75,7 @@ public final class DocumentStorageApiArtifactInventory implements ApiArtifactSto
         return Uni.createFrom().item(() -> {
             try {
                 var result = storage.head(key);
-                if (result.isEmpty()) return Optional.empty();
+                if (result.isEmpty()) return Optional.<StorageArtifactEntry>empty();
                 var metadata = result.get();
                 if (!tenant.value().toString().equals(metadata.key().tenantId())
                         || !key.objectId().equals(metadata.key().objectId())) {
