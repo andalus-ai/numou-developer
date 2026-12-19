@@ -227,7 +227,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                        pages_inspected=pages_inspected+1,
                        objects_inspected=objects_inspected+?, revision=revision+1
                  WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
-                   AND ((lease_token IS NULL AND ? IS NULL) OR (lease_token=? AND lease_expires_at > ?))
+                   AND ((lease_token IS NULL AND CAST(? AS UUID) IS NULL) OR (lease_token=? AND lease_expires_at > ?))
                  RETURNING revision
                 """)) {
             statement.setString(1, page.continuationCursor());
