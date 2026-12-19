@@ -16,6 +16,10 @@ import tech.kayys.numou.developer.apicatalog.application.command.*;
 import tech.kayys.numou.developer.apicatalog.application.query.*;
 import tech.kayys.numou.foundation.application.page.Page;
 import tech.kayys.numou.foundation.application.page.PageRequest;
+import tech.kayys.numou.foundation.application.context.ExecutionContextProvider;
+import tech.kayys.numou.developer.apicatalog.application.port.ApiCatalogAuthorizationPort;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger;
+import tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.FindingDisposition;
 
 import java.net.URI;
 import java.util.List;
@@ -69,6 +73,9 @@ public class ApiCatalogResource {
     @Inject SetApiArtifactLegalHoldCommandHandler setArtifactLegalHold;
     @Inject ExtendApiArtifactRetentionCommandHandler extendArtifactRetention;
     @Inject GetApiArtifactGovernanceQueryHandler getArtifactGovernance;
+    @Inject ArtifactReconciliationLedger reconciliationLedger;
+    @Inject ApiCatalogAuthorizationPort catalogAuthorization;
+    @Inject ExecutionContextProvider executionContexts;
 
     @POST
     @Operation(summary = "Register an API product for the authenticated provider tenant")
@@ -198,6 +205,99 @@ public class ApiCatalogResource {
                                                   @Valid RetentionRequest request) {
         return extendArtifactRetention.handle(new ExtendApiArtifactRetentionCommand(
                         productId, version, request.retentionUntil(), request.reason()))
+                .replaceWith(Response.noContent().build());
+    }
+
+
+    public record ReconciliationRunsResponse(List<ArtifactReconciliationLedger.RunSnapshot> items,
+                                             long total, int page, int size) { }
+    public record ReconciliationFindingsResponse(List<ArtifactReconciliationLedger.FindingView> items,
+                                                 long total, int page, int size) { }
+    public record FindingDispositionRequest(@NotBlank @Size(max = 500) String reason) { }
+
+    @GET
+    @Path("/artifact-reconciliation/runs")
+    @Operation(summary = "List reconciliation runs for the authenticated provider tenant")
+    public Uni<ReconciliationRunsResponse> listReconciliationRuns(
+            @QueryParam("page") @DefaultValue("0") int page,
+            @QueryParam("size") @DefaultValue("25") int size) {
+        validateReconciliationPage(page, size);
+        var context = executionContexts.current();
+        var tenant = context.requireTenant();
+        return catalogAuthorization.requireCanRead(context, tenant)
+                .chain(() -> reconciliationLedger.listRuns(tenant, page, size))
+                .map(result -> new ReconciliationRunsResponse(result.items(), result.total(), result.page(), result.size()));
+    }
+
+
+    @GET
+    @Path("/artifact-reconciliation/runs/{runId}")
+    @Operation(summary = "Get a reconciliation run for the authenticated provider tenant")
+    public Uni<ArtifactReconciliationLedger.RunSnapshot> getReconciliationRun(@PathParam("runId") UUID runId) {
+        var context = executionContexts.current();
+        var tenant = context.requireTenant();
+        return catalogAuthorization.requireCanRead(context, tenant)
+                .chain(() -> reconciliationLedger.find(tenant, runId));
+    }
+
+    @GET
+    @Path("/artifact-reconciliation/runs/{runId}/findings")
+    @Operation(summary = "List findings observed by a reconciliation run")
+    public Uni<ReconciliationFindingsResponse> listReconciliationFindings(
+            @PathParam("runId") UUID runId,
+            @QueryParam("state") String state,
+            @QueryParam("page") @DefaultValue("0") int page,
+            @QueryParam("size") @DefaultValue("25") int size) {
+        validateReconciliationPage(page, size);
+        if (state != null && !List.of("OPEN", "ACKNOWLEDGED", "RESOLVED", "FALSE_POSITIVE").contains(state))
+            throw new BadRequestException("state must be OPEN, ACKNOWLEDGED, RESOLVED or FALSE_POSITIVE");
+        var context = executionContexts.current();
+        var tenant = context.requireTenant();
+        return catalogAuthorization.requireCanRead(context, tenant)
+                .chain(() -> reconciliationLedger.find(tenant, runId))
+                .chain(() -> reconciliationLedger.listFindings(tenant, runId, state, page, size))
+                .map(result -> new ReconciliationFindingsResponse(result.items(), result.total(), result.page(), result.size()));
+    }
+
+    @POST
+    @Path("/artifact-reconciliation/findings/{findingId}/acknowledge")
+    @Operation(summary = "Acknowledge a reconciliation finding with verified actor attribution")
+    public Uni<Response> acknowledgeReconciliationFinding(@PathParam("findingId") UUID findingId,
+                                                           @Valid FindingDispositionRequest request) {
+        return updateReconciliationFinding(findingId, FindingDisposition.ACKNOWLEDGED, request);
+    }
+
+    @POST
+    @Path("/artifact-reconciliation/findings/{findingId}/resolve")
+    @Operation(summary = "Resolve a reconciliation finding with verified actor attribution")
+    public Uni<Response> resolveReconciliationFinding(@PathParam("findingId") UUID findingId,
+                                                       @Valid FindingDispositionRequest request) {
+        return updateReconciliationFinding(findingId, FindingDisposition.RESOLVED, request);
+    }
+
+    @POST
+    @Path("/artifact-reconciliation/findings/{findingId}/false-positive")
+    @Operation(summary = "Mark a reconciliation finding as a false positive with verified actor attribution")
+    public Uni<Response> markReconciliationFindingFalsePositive(@PathParam("findingId") UUID findingId,
+                                                                 @Valid FindingDispositionRequest request) {
+        return updateReconciliationFinding(findingId, FindingDisposition.FALSE_POSITIVE, request);
+    }
+
+
+    private static void validateReconciliationPage(int page, int size) {
+        if (page < 0 || size < 1 || size > 100)
+            throw new BadRequestException("page must be non-negative and size must be between 1 and 100");
+    }
+
+    private Uni<Response> updateReconciliationFinding(UUID findingId, FindingDisposition disposition,
+                                                       FindingDispositionRequest request) {
+        var context = executionContexts.current();
+        var tenant = context.requireTenant();
+        String actor = context.actorId().value();
+        if ("anonymous".equals(actor)) throw new BadRequestException("A verified actor is required");
+        return catalogAuthorization.requireCanManage(context, tenant)
+                .chain(() -> reconciliationLedger.updateFindingDisposition(tenant, findingId, disposition,
+                        actor, request.reason(), context.now()))
                 .replaceWith(Response.noContent().build());
     }
 

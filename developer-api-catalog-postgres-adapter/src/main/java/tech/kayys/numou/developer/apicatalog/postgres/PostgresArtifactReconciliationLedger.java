@@ -83,6 +83,146 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         }).onItem().ifNull().failWith(() -> new IllegalArgumentException("Reconciliation run was not found"));
     }
 
+
+    @Override
+    public Uni<RunPage> listRuns(TenantId tenant, int page, int size) {
+        validatePage(page, size);
+        return transactions.withTenant(tenant, connection -> {
+            long total;
+            try (PreparedStatement count = connection.prepareStatement(
+                    "SELECT count(*) FROM developer_api_artifact_reconciliation_runs WHERE provider_tenant_id=?")) {
+                count.setObject(1, tenant.value());
+                try (ResultSet rows = count.executeQuery()) { rows.next(); total = rows.getLong(1); }
+            }
+            var items = new java.util.ArrayList<RunSnapshot>();
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT run_id, scan_mode, state, revision, registry_cursor, storage_cursor,
+                           registry_complete, storage_complete, last_page_source,
+                           pages_inspected, objects_inspected
+                      FROM developer_api_artifact_reconciliation_runs
+                     WHERE provider_tenant_id=?
+                     ORDER BY started_at DESC, run_id DESC
+                     LIMIT ? OFFSET ?
+                    """)) {
+                query.setObject(1, tenant.value()); query.setInt(2, size);
+                query.setLong(3, (long) page * size);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) {
+                        String last = rows.getString("last_page_source");
+                        items.add(new RunSnapshot(rows.getObject("run_id", UUID.class),
+                                ScanMode.valueOf(rows.getString("scan_mode")), RunState.valueOf(rows.getString("state")),
+                                rows.getLong("revision"), rows.getString("registry_cursor"), rows.getString("storage_cursor"),
+                                rows.getBoolean("registry_complete"), rows.getBoolean("storage_complete"),
+                                last == null ? null : PageSource.valueOf(last), rows.getLong("pages_inspected"),
+                                rows.getLong("objects_inspected")));
+                    }
+                }
+            }
+            return new RunPage(items, total, page, size);
+        });
+    }
+
+    @Override
+    public Uni<FindingPage> listFindings(TenantId tenant, UUID runId, String resolutionState, int page, int size) {
+        validatePage(page, size);
+        if (resolutionState != null && !java.util.Set.of("OPEN", "ACKNOWLEDGED", "RESOLVED", "FALSE_POSITIVE").contains(resolutionState))
+            return Uni.createFrom().failure(new IllegalArgumentException("Invalid finding resolution state"));
+        return transactions.withTenant(tenant, connection -> {
+            String filter = resolutionState == null ? "" : " AND f.resolution_state=?";
+            String base = """
+                    FROM developer_api_artifact_reconciliation_findings f
+                    WHERE f.provider_tenant_id=?
+                      AND EXISTS (SELECT 1 FROM developer_api_artifact_reconciliation_observations o
+                                   WHERE o.provider_tenant_id=f.provider_tenant_id
+                                     AND o.finding_id=f.finding_id AND o.run_id=?)
+                    """ + filter;
+            long total;
+            try (PreparedStatement count = connection.prepareStatement("SELECT count(*) " + base)) {
+                count.setObject(1, tenant.value()); count.setObject(2, runId);
+                if (resolutionState != null) count.setString(3, resolutionState);
+                try (ResultSet rows = count.executeQuery()) { rows.next(); total = rows.getLong(1); }
+            }
+            var items = new java.util.ArrayList<FindingView>();
+            try (PreparedStatement query = connection.prepareStatement("""
+                    SELECT f.finding_id, f.finding_key, f.finding_type, f.product_id, f.api_version,
+                           f.artifact_reference, f.expected_sha256, f.observed_sha256,
+                           f.expected_content_length, f.observed_content_length, f.observed_content_type,
+                           f.observed_last_modified, f.resolution_state, f.acknowledged_actor,
+                           f.acknowledgement_reason, f.acknowledged_at, f.resolution_actor,
+                           f.resolution_reason, f.resolved_at, f.first_seen_at, f.last_seen_at,
+                           f.observation_count
+                    """ + base + " ORDER BY f.last_seen_at DESC, f.finding_id LIMIT ? OFFSET ?")) {
+                query.setObject(1, tenant.value()); query.setObject(2, runId);
+                int index = 3;
+                if (resolutionState != null) query.setString(index++, resolutionState);
+                query.setInt(index++, size); query.setLong(index, (long) page * size);
+                try (ResultSet rows = query.executeQuery()) {
+                    while (rows.next()) items.add(new FindingView(rows.getObject("finding_id", UUID.class),
+                            rows.getString("finding_key"), rows.getString("finding_type"),
+                            rows.getObject("product_id", UUID.class), rows.getString("api_version"),
+                            rows.getString("artifact_reference"), rows.getString("expected_sha256"),
+                            rows.getString("observed_sha256"), nullableLong(rows, "expected_content_length"),
+                            nullableLong(rows, "observed_content_length"), rows.getString("observed_content_type"),
+                            instant(rows, "observed_last_modified"), rows.getString("resolution_state"),
+                            rows.getString("acknowledged_actor"), rows.getString("acknowledgement_reason"),
+                            instant(rows, "acknowledged_at"), rows.getString("resolution_actor"),
+                            rows.getString("resolution_reason"), instant(rows, "resolved_at"),
+                            instant(rows, "first_seen_at"), instant(rows, "last_seen_at"),
+                            rows.getLong("observation_count")));
+                }
+            }
+            return new FindingPage(items, total, page, size);
+        });
+    }
+
+    @Override
+    public Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId, FindingDisposition disposition,
+            String actorReference, String reason, Instant occurredAt) {
+        Objects.requireNonNull(tenant); Objects.requireNonNull(findingId); Objects.requireNonNull(disposition);
+        if (actorReference == null || actorReference.isBlank() || actorReference.length() > 160
+                || reason == null || reason.isBlank() || reason.trim().length() > 500 || occurredAt == null)
+            return Uni.createFrom().failure(new IllegalArgumentException("Verified actor and a reason of 1..500 characters are required"));
+        String sql = disposition == FindingDisposition.ACKNOWLEDGED
+                ? """
+                  UPDATE developer_api_artifact_reconciliation_findings
+                     SET resolution_state='ACKNOWLEDGED', acknowledged_actor=?, acknowledgement_reason=?, acknowledged_at=?
+                   WHERE provider_tenant_id=? AND finding_id=? AND resolution_state='OPEN'
+                  """
+                : """
+                  UPDATE developer_api_artifact_reconciliation_findings
+                     SET resolution_state=?, resolution_actor=?, resolution_reason=?, resolved_at=?
+                   WHERE provider_tenant_id=? AND finding_id=? AND resolution_state IN ('OPEN','ACKNOWLEDGED')
+                  """;
+        return transactions.withTenant(tenant, connection -> {
+            try (PreparedStatement statement = connection.prepareStatement(sql)) {
+                int i = 1;
+                if (disposition == FindingDisposition.ACKNOWLEDGED) {
+                    statement.setString(i++, actorReference); statement.setString(i++, reason.trim());
+                    statement.setTimestamp(i++, Timestamp.from(occurredAt));
+                } else {
+                    statement.setString(i++, disposition.name()); statement.setString(i++, actorReference);
+                    statement.setString(i++, reason.trim()); statement.setTimestamp(i++, Timestamp.from(occurredAt));
+                }
+                statement.setObject(i++, tenant.value()); statement.setObject(i, findingId);
+                if (statement.executeUpdate() != 1)
+                    throw new PostgresApiProductRepository.OptimisticLockException(
+                            "Finding is missing, already terminal, or its disposition has changed");
+                return null;
+            }
+        });
+    }
+
+    private static void validatePage(int page, int size) {
+        if (page < 0 || size < 1 || size > 100)
+            throw new IllegalArgumentException("page must be non-negative and size must be between 1 and 100");
+    }
+    private static Long nullableLong(ResultSet rows, String column) throws SQLException {
+        long value = rows.getLong(column); return rows.wasNull() ? null : value;
+    }
+    private static Instant instant(ResultSet rows, String column) throws SQLException {
+        Timestamp value = rows.getTimestamp(column); return value == null ? null : value.toInstant();
+    }
+
     @Override
     public Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner, UUID fencingToken,
                                        Instant now, Instant expiresAt) {

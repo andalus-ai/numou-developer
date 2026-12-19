@@ -198,6 +198,26 @@ class PostgresApiProductRepositoryTest {
   assertThat(snapshot.revision()).isEqualTo(2L);
   assertThat(snapshot.storageCursor()).isEqualTo("opaque-cursor-2");
   assertThat(snapshot.storageComplete()).isFalse();
+  var runPage=ledger.listRuns(tenant,0,10).await().indefinitely();
+  assertThat(runPage.total()).isEqualTo(1);
+  assertThat(runPage.items()).extracting(
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunSnapshot::runId)
+    .containsExactly(runId);
+  var findingPage=ledger.listFindings(tenant,runId,"OPEN",0,10).await().indefinitely();
+  assertThat(findingPage.total()).isEqualTo(1);
+  assertThat(findingPage.items()).hasSize(1);
+  UUID findingId=findingPage.items().get(0).findingId();
+  ledger.updateFindingDisposition(tenant,findingId,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.FindingDisposition.ACKNOWLEDGED,
+    "provider-admin","Reviewed storage inventory evidence",observedAt.plusMillis(10)).await().indefinitely();
+  var acknowledged=ledger.listFindings(tenant,runId,"ACKNOWLEDGED",0,10).await().indefinitely();
+  assertThat(acknowledged.total()).isEqualTo(1);
+  assertThat(acknowledged.items().get(0).acknowledgedActor()).isEqualTo("provider-admin");
+  assertThat(ledger.listRuns(TenantId.generate(),0,10).await().indefinitely().total()).isZero();
+  assertThatThrownBy(() -> ledger.updateFindingDisposition(tenant,findingId,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.FindingDisposition.ACKNOWLEDGED,
+    "provider-admin","Duplicate acknowledgement",observedAt.plusMillis(20)).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
   var changedPayload=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
     runId,2,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
     "storage-page-0001",null,"different-cursor",false,1,List.of(),observedAt);
