@@ -119,3 +119,21 @@ The PostgreSQL query executes through `ApiCatalogJdbcTransactionManager`, under 
 3. Extend end-to-end tests for tenant-dispatcher integration, concurrent tenant fairness, lease expiry races and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
+
+
+## M5l-m — bounded host tenant dispatch
+
+The application module now includes `TenantReconciliationDispatchCoordinator`, a framework-neutral admission and lifecycle primitive for a host-owned tenant scheduler.
+
+- The host resolves an authorized tenant execution context first, then submits that tenant and a dispatch closure. The coordinator does not discover tenants, query a tenant directory, construct identity/authorization context, or bypass RLS.
+- Dispatch is FIFO across queued tenants. At most one invocation per tenant may be queued or active, preventing one tenant from filling the queue or running overlapping tenant batches.
+- A configurable process-local concurrency limit bounds simultaneously active tenant dispatches. The pending queue is separately bounded; saturation fails explicitly with `DispatchBackpressureException` rather than silently dropping or accumulating work.
+- Duplicate submissions for a tenant already queued or active fail explicitly. The host may submit that tenant again after its current invocation completes.
+- `stopAccepting()` rejects new work while accepted work drains. `drained()` completes only after active and queued work has completed. The coordinator does not own or shut down host executors; the host should await drain before stopping its scheduler resources.
+- `ArtifactReconciliationScheduler.dispatchDue` remains tenant-scoped and sequential, with bounded run batches and one-page worker invocations. The coordinator's concurrency cap applies to tenant batches, not provider requests or individual runs.
+
+**Important deployment boundary:** the concurrency cap is local to one coordinator instance/process. It is not a cluster-wide quota when the host runs multiple replicas. If a platform-wide hard cap is required, the host must add distributed admission control (for example, a shared semaphore/queue) before submitting tenant work. Database lease expiry and fencing tokens continue to protect run ownership across replicas; local scheduling does not replace them.
+
+The host owns per-tenant submission cadence/quotas, tenant authorization and tenant discovery. Operational metrics should aggregate queue depth, active dispatch count, rejected submissions and dispatch duration without tenant IDs, run IDs or worker-owner labels.
+
+Tests cover FIFO admission under a concurrency bound, strict pending-queue backpressure, duplicate tenant rejection, and graceful drain after shutdown begins.
