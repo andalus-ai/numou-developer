@@ -93,10 +93,10 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         return transactions.withTenant(tenant, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE developer_api_artifact_reconciliation_runs
-                       SET lease_owner=?, lease_token=?, lease_expires_at=?
+                       SET lease_owner=?, lease_token=?, lease_expires_at=?, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
                        AND (lease_token IS NULL OR (lease_expires_at <= ? AND lease_token <> ?))
-                    RETURNING lease_owner, lease_token, lease_expires_at
+                    RETURNING lease_owner, lease_token, lease_expires_at, revision
                     """)) {
                 statement.setString(1, owner); statement.setObject(2, fencingToken);
                 statement.setTimestamp(3, Timestamp.from(expiresAt)); statement.setObject(4, tenant.value());
@@ -106,7 +106,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
                             "Run is not RUNNING or is held by another active worker");
                     return new WorkerLease(runId, rows.getString(1), rows.getObject(2, UUID.class),
-                            rows.getTimestamp(3).toInstant());
+                            rows.getTimestamp(3).toInstant(), rows.getLong(4));
                 }
             }
         });
@@ -122,7 +122,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         return transactions.withTenant(tenant, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE developer_api_artifact_reconciliation_runs
-                       SET lease_expires_at=?
+                       SET lease_expires_at=?, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
                        AND lease_token=? AND lease_expires_at > ?
                     RETURNING lease_owner, lease_token, lease_expires_at
@@ -147,7 +147,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         return transactions.withTenant(tenant, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE developer_api_artifact_reconciliation_runs
-                       SET lease_expires_at=?
+                       SET lease_expires_at=?, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND lease_token=? AND state='RUNNING'
                     """)) {
                 statement.setTimestamp(1, Timestamp.from(now)); statement.setObject(2, tenant.value());
