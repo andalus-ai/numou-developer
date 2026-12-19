@@ -116,6 +116,11 @@ public final class ArtifactReconciliationOrchestrator {
      * checks its durable receipt before applying the optimistic state/revision guard.
      */
     public Uni<StepResult> commitPreparedPage(TenantId tenant, PageCommit page) {
+        return commitPreparedPage(tenant, null, page);
+    }
+
+    /** Commits under a claimed lease; the fencing token is checked atomically with cursor advancement. */
+    public Uni<StepResult> commitPreparedPage(TenantId tenant, UUID fencingToken, PageCommit page) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(page, "page");
         return ledger.find(tenant, page.runId()).flatMap(snapshot -> {
@@ -140,7 +145,7 @@ public final class ArtifactReconciliationOrchestrator {
                     return Uni.createFrom().failure(new IllegalStateException("Reconciliation source is already complete"));
                 }
             }
-            return ledger.commitPage(tenant, page).flatMap(revision ->
+            return ledger.commitPage(tenant, fencingToken, page).flatMap(revision ->
                     ledger.find(tenant, page.runId()).map(afterCommit ->
                             new StepResult(page.runId(), page.source(), revision,
                                     page.source() == PageSource.REGISTRY ? afterCommit.registryCursor() : afterCommit.storageCursor(),
