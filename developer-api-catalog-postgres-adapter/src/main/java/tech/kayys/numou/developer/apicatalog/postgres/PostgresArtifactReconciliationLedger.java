@@ -389,6 +389,12 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
     @Override
     public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
                             String failureCode, Instant completedAt) {
+        return finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt, null);
+    }
+
+    @Override
+    public Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
+                            String failureCode, Instant completedAt, UUID fencingToken) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(runId, "runId");
         Objects.requireNonNull(terminalState, "terminalState");
@@ -402,6 +408,8 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     UPDATE developer_api_artifact_reconciliation_runs
                        SET state=?, failure_code=?, completed_at=?, lease_owner=NULL, lease_token=NULL, lease_expires_at=NULL, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING' AND revision=?
+                       AND ((lease_token IS NULL AND CAST(? AS UUID) IS NULL)
+                            OR (lease_token=? AND lease_expires_at > clock_timestamp()))
                     """)) {
                 statement.setString(1, terminalState.name());
                 statement.setString(2, failureCode);
@@ -409,6 +417,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                 statement.setObject(4, tenant.value());
                 statement.setObject(5, runId);
                 statement.setLong(6, expectedRevision);
+                statement.setObject(7, fencingToken); statement.setObject(8, fencingToken);
                 if (statement.executeUpdate() != 1) {
                     throw new PostgresApiProductRepository.OptimisticLockException(
                             "Reconciliation run is missing, terminal, or has advanced; reload before finishing");
