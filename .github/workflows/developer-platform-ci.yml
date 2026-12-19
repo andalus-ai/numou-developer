@@ -63,6 +63,9 @@ jobs:
       - name: Install shared framework reactor metadata
         run: mvn -B -ntp -N -f numu/core/pom.xml install
 
+      - name: Install shared Numou BOM
+        run: mvn -B -ntp -N -f numu/core/bom/pom.xml install
+
       - name: Build and install shared Foundation contracts
         run: mvn -B -ntp -f numu/core/foundation/pom.xml install
 
