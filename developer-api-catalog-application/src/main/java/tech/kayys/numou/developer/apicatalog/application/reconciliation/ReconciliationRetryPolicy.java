@@ -52,7 +52,8 @@ public final class ReconciliationRetryPolicy {
     private static String safeCode(Throwable failure) {
         String simple = failure.getClass().getSimpleName();
         if (simple == null || simple.isBlank()) simple = "RECONCILIATION_FAILURE";
-        String normalized = simple.replaceAll("([a-z])([A-Z])", "$1_$2")
+        String normalized = simple.replaceAll("([A-Z]+)([A-Z][a-z])", "$1_$2")
+                .replaceAll("([a-z0-9])([A-Z])", "$1_$2")
                 .toUpperCase(Locale.ROOT).replaceAll("[^A-Z0-9_]", "_");
         return normalized.length() <= 120 ? normalized : normalized.substring(0, 120);
     }
