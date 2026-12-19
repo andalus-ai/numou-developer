@@ -63,9 +63,17 @@ public final class ArtifactReconciliationOrchestrator {
     public Uni<StepResult> processNextPage(TenantId tenant, UUID runId, PageSource source,
             long expectedRevision, String sourceCursor, String idempotencyKey,
             int pageSize, Instant observedAt) {
+        return processNextPage(tenant, null, runId, source, expectedRevision, sourceCursor,
+                idempotencyKey, pageSize, observedAt);
+    }
+
+    /** Lease-aware convenience path; durable callers should still persist PageCommit before committing. */
+    public Uni<StepResult> processNextPage(TenantId tenant, UUID fencingToken, UUID runId, PageSource source,
+            long expectedRevision, String sourceCursor, String idempotencyKey,
+            int pageSize, Instant observedAt) {
         return prepareNextPage(tenant, runId, source, expectedRevision, sourceCursor,
                 idempotencyKey, pageSize, observedAt)
-                .flatMap(page -> commitPreparedPage(tenant, page));
+                .flatMap(page -> commitPreparedPage(tenant, fencingToken, page));
     }
 
     /**
