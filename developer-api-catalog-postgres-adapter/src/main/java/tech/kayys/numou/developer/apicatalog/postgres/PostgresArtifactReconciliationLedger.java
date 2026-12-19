@@ -95,12 +95,13 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     UPDATE developer_api_artifact_reconciliation_runs
                        SET lease_owner=?, lease_token=?, lease_expires_at=?
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
-                       AND (lease_token IS NULL OR lease_expires_at <= ?)
+                       AND (lease_token IS NULL OR (lease_expires_at <= ? AND lease_token <> ?))
                     RETURNING lease_owner, lease_token, lease_expires_at
                     """)) {
                 statement.setString(1, owner); statement.setObject(2, fencingToken);
                 statement.setTimestamp(3, Timestamp.from(expiresAt)); statement.setObject(4, tenant.value());
                 statement.setObject(5, runId); statement.setTimestamp(6, Timestamp.from(now));
+                statement.setObject(7, fencingToken);
                 try (ResultSet rows = statement.executeQuery()) {
                     if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
                             "Run is not RUNNING or is held by another active worker");
