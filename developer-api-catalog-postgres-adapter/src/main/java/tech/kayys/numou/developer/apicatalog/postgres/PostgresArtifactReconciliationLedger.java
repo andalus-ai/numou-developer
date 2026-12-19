@@ -177,7 +177,7 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
 
     @Override
     public Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId, FindingDisposition disposition,
-            String expectedState, String actorReference, String reason, Instant occurredAt) {
+            String actorReference, String reason, Instant occurredAt) {
         Objects.requireNonNull(tenant); Objects.requireNonNull(findingId); Objects.requireNonNull(disposition);
         if (actorReference == null || actorReference.isBlank() || actorReference.length() > 160
                 || reason == null || reason.isBlank() || reason.trim().length() > 500 || occurredAt == null)
