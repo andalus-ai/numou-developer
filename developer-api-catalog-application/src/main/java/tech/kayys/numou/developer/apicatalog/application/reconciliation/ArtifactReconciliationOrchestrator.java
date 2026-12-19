@@ -63,9 +63,17 @@ public final class ArtifactReconciliationOrchestrator {
     public Uni<StepResult> processNextPage(TenantId tenant, UUID runId, PageSource source,
             long expectedRevision, String sourceCursor, String idempotencyKey,
             int pageSize, Instant observedAt) {
+        return processNextPage(tenant, null, runId, source, expectedRevision, sourceCursor,
+                idempotencyKey, pageSize, observedAt);
+    }
+
+    /** Lease-aware convenience path; durable callers should still persist PageCommit before committing. */
+    public Uni<StepResult> processNextPage(TenantId tenant, UUID fencingToken, UUID runId, PageSource source,
+            long expectedRevision, String sourceCursor, String idempotencyKey,
+            int pageSize, Instant observedAt) {
         return prepareNextPage(tenant, runId, source, expectedRevision, sourceCursor,
                 idempotencyKey, pageSize, observedAt)
-                .flatMap(page -> commitPreparedPage(tenant, page));
+                .flatMap(page -> commitPreparedPage(tenant, fencingToken, page));
     }
 
     /**
@@ -116,6 +124,11 @@ public final class ArtifactReconciliationOrchestrator {
      * checks its durable receipt before applying the optimistic state/revision guard.
      */
     public Uni<StepResult> commitPreparedPage(TenantId tenant, PageCommit page) {
+        return commitPreparedPage(tenant, null, page);
+    }
+
+    /** Commits under a claimed lease; the fencing token is checked atomically with cursor advancement. */
+    public Uni<StepResult> commitPreparedPage(TenantId tenant, UUID fencingToken, PageCommit page) {
         Objects.requireNonNull(tenant, "tenant");
         Objects.requireNonNull(page, "page");
         return ledger.find(tenant, page.runId()).flatMap(snapshot -> {
@@ -140,7 +153,7 @@ public final class ArtifactReconciliationOrchestrator {
                     return Uni.createFrom().failure(new IllegalStateException("Reconciliation source is already complete"));
                 }
             }
-            return ledger.commitPage(tenant, page).flatMap(revision ->
+            return ledger.commitPage(tenant, fencingToken, page).flatMap(revision ->
                     ledger.find(tenant, page.runId()).map(afterCommit ->
                             new StepResult(page.runId(), page.source(), revision,
                                     page.source() == PageSource.REGISTRY ? afterCommit.registryCursor() : afterCommit.storageCursor(),
@@ -156,6 +169,11 @@ public final class ArtifactReconciliationOrchestrator {
      */
     public Uni<RunSnapshot> completeIfReady(TenantId tenant, UUID runId,
                                              long expectedRevision, Instant completedAt) {
+        return completeIfReady(tenant, runId, expectedRevision, completedAt, null);
+    }
+
+    public Uni<RunSnapshot> completeIfReady(TenantId tenant, UUID runId,
+                                             long expectedRevision, Instant completedAt, UUID fencingToken) {
         return ledger.find(tenant, runId).flatMap(snapshot -> {
             if (snapshot.state() == RunState.COMPLETED && snapshot.completeForMode()) {
                 return Uni.createFrom().item(snapshot);
@@ -166,7 +184,7 @@ public final class ArtifactReconciliationOrchestrator {
             if (!snapshot.completeForMode()) {
                 return Uni.createFrom().failure(new IllegalStateException("Required reconciliation sources are not complete"));
             }
-            return ledger.finish(tenant, runId, expectedRevision, RunState.COMPLETED, null, completedAt)
+            return ledger.finish(tenant, runId, expectedRevision, RunState.COMPLETED, null, completedAt, fencingToken)
                     .flatMap(ignored -> ledger.find(tenant, runId));
         });
     }
@@ -174,6 +192,11 @@ public final class ArtifactReconciliationOrchestrator {
     /** Explicitly ends a non-complete run; partial requires at least one committed page. */
     public Uni<Void> terminate(TenantId tenant, UUID runId, long expectedRevision,
                                RunState terminalState, String failureCode, Instant completedAt) {
+        return terminate(tenant, runId, expectedRevision, terminalState, failureCode, completedAt, null);
+    }
+
+    public Uni<Void> terminate(TenantId tenant, UUID runId, long expectedRevision,
+                               RunState terminalState, String failureCode, Instant completedAt, UUID fencingToken) {
         if (terminalState != RunState.PARTIAL && terminalState != RunState.FAILED
                 && terminalState != RunState.CANCELLED) {
             return Uni.createFrom().failure(new IllegalArgumentException("Only PARTIAL, FAILED or CANCELLED termination is allowed"));
@@ -185,7 +208,7 @@ public final class ArtifactReconciliationOrchestrator {
             if (terminalState == RunState.PARTIAL && snapshot.pagesInspected() == 0) {
                 return Uni.createFrom().failure(new IllegalArgumentException("A PARTIAL run must contain committed page evidence"));
             }
-            return ledger.finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt);
+            return ledger.finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt, fencingToken);
         });
     }
 

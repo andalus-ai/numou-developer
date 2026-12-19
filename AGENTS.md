@@ -38,8 +38,10 @@
 - Do not terminalize a run in the same request that commits its final page. Keep page receipt replay possible while RUNNING; use completeIfReady as a separate idempotent operation.
 - For crash-safe page processing, persist the complete PageCommit returned by prepareNextPage before commitPreparedPage. Replay that exact payload after ambiguous commit; do not re-fetch provider data as a substitute.
 - Every page retry must reuse the original expected revision, input source cursor, source and idempotency key. A fresh step uses the committed revision and returned cursor.
-- M5l-h: expose tenant-scoped run history/detail and run-associated finding queries; authorize reads with the existing API Catalog read policy and operator actions with the existing manage policy.
-- Reconciliation finding acknowledgement/resolution/false-positive actions must derive actor and tenant from trusted ExecutionContext, require a non-anonymous actor and a bounded reason, and preserve separate acknowledgement versus resolution attribution.
-- Finding disposition updates are conditional state transitions (OPEN -> ACKNOWLEDGED; OPEN or ACKNOWLEDGED -> RESOLVED/FALSE_POSITIVE). They must never mutate artifact lifecycle or observations.
-- Run/finding list endpoints must cap page size and apply tenant scoping in SQL in addition to PostgreSQL RLS.
-- Next: Testcontainers coverage for operator state transitions, tenant isolation, concurrent updates, and audit/history; then scheduling/lease ownership.
+- M5l-h: tenant-scoped run/finding reads and attributable operator actions use existing API Catalog authorization policies.
+- M5l-i: worker claims use an expiring lease plus a fresh UUID fencing token. Claim/renew/release advance the run revision because the database run guard requires every update to be revisioned.
+- Every page commit and terminal transition performed by a leased worker must pass its fencing token. Unleased operations are rejected after a run has ever been leased; an expired/replaced worker cannot advance progress or finish the run.
+- Lease release expires the lease but retains its fencing token; a later claim must use a different token. Exact durable page-receipt replay remains allowed before lease/revision checks.
+- Lease expiry is checked against the database clock in the atomic progress/terminal SQL statements. Lease operations are tenant-scoped and conditional.
+- CI dependency checkout builds use `-Dmaven.test.skip=true` when installing external contracts; `-DskipTests` still compiles their test sources and can fail on unrelated upstream test compilation defects. The Developer Platform's own `verify` remains test-enabled.
+- Next: scheduler/lease recovery integration, lease-expiry race tests and operator visibility for current lease ownership.

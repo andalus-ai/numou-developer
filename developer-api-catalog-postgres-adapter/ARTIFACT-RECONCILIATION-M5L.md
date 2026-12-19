@@ -71,6 +71,13 @@ Migration V8 adds explicit `registry_complete` and `storage_complete` flags plus
 
 For FULL scans, `nextSource` alternates registry and storage pages using `last_page_source`, while allowing a completed source to be skipped. A run is marked COMPLETED only when every source required by its scan mode is explicitly complete. `terminate` supports deliberate PARTIAL, FAILED and CANCELLED outcomes; PARTIAL is rejected unless at least one page has committed. Provider failures are surfaced to the caller rather than silently terminalizing a run, allowing an operator/scheduler to retry or explicitly end the run as PARTIAL.
 
+## M5l-i — worker leases and fencing
+
+Migration V9 adds a lease owner, expiry and UUID fencing token to each reconciliation run. `claimLease` atomically claims an unleased or expired RUNNING run; a new claim must use a fresh token. `renewLease` and `releaseLease` are conditional on the current token, and an expired or replaced token cannot renew or commit another page. Release expires the lease while retaining the token so legacy unleased commits remain disabled after the first lease claim. Lease mutations advance the run revision to satisfy the database's monotonic revision trigger; callers must reload the run revision after claim/renew/release before preparing a new page.
+
+Leased workers must use the token-aware `commitPage` or `commitPreparedPage` overload and the token-aware `finish` overload for COMPLETED/PARTIAL/FAILED/CANCELLED transitions. The fencing check and cursor/revision advancement or terminal transition happen in the same SQL update. Lease expiry is evaluated with the database clock, not a caller-supplied observation timestamp. An unleased commit is accepted only before a run has ever been claimed. Exact durable page-receipt replay is checked before lease fencing so a response-lost commit can be safely acknowledged even after lease expiry or takeover. Continue to persist the complete prepared page before committing; leases do not replace durable page payload storage.
+
+The CI dependency bootstrap now uses `-Dmaven.test.skip=true` when installing checked-out upstream Security, Identity and Document contracts. The prior `-DskipTests` still ran `testCompile` and failed in an upstream Identity test (`PersonProfileTest`, String passed where boolean was expected), before Developer Platform compilation. The Developer Platform's own `mvn verify` remains test-enabled.
 ## M5l-h — authenticated operator APIs
 
 The REST adapter exposes tenant-scoped reconciliation run list/detail and run-associated finding queries under the API Catalog resource. Read operations use the existing `ApiCatalogAuthorizationPort.requireCanRead`; acknowledgement, resolution and false-positive actions use `requireCanManage`. Tenant and actor are taken only from trusted `ExecutionContext`, never from request bodies. List sizes are bounded to 100 rows. Finding queries are scoped to findings observed by the selected run. Disposition changes are conditional transitions: OPEN to ACKNOWLEDGED, and OPEN/ACKNOWLEDGED to RESOLVED or FALSE_POSITIVE. Acknowledgement and resolution attribution remain separate, with a required reason and verified actor. These operations do not alter artifact lifecycle or append/edit observations.
@@ -80,7 +87,7 @@ The Developer Platform CI now installs the shared `numou-bom` from the pinned Nu
 ## Remaining work
 
 1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
-2. Add scheduling/lease ownership and operational retry policy around caller-held page tokens.
+2. Add scheduler integration and operational retry policy around caller-held page tokens.
 3. Extend Testcontainers coverage for concurrent source commits, exact replay after ambiguous commit, cursor resume, partial scans, RLS and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.

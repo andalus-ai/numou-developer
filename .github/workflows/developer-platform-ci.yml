@@ -70,13 +70,13 @@ jobs:
         run: mvn -B -ntp -f numu/core/foundation/pom.xml install
 
       - name: Install shared Security SPI required by Identity
-        run: mvn -B -ntp -f numou-security/pom.xml -pl security-spi -am install -DskipTests
+        run: mvn -B -ntp -f numou-security/pom.xml -pl security-spi -am install -Dmaven.test.skip=true
 
       - name: Install shared Identity application contract
-        run: mvn -B -ntp -f numou-identity/pom.xml -pl numou-identity-application -am install -DskipTests
+        run: mvn -B -ntp -f numou-identity/pom.xml -pl numou-identity-application -am install -Dmaven.test.skip=true
 
       - name: Install shared Document Storage SPI
-        run: mvn -B -ntp -f numou-document/documents/pom.xml -pl numou-document-storage-spi -am install -DskipTests
+        run: mvn -B -ntp -f numou-document/documents/pom.xml -pl numou-document-storage-spi -am install -Dmaven.test.skip=true
 
       - name: Verify all Developer Platform modules
         run: mvn -B -ntp -f pom.xml verify

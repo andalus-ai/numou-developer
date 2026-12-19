@@ -134,6 +134,50 @@ class PostgresApiProductRepositoryTest {
   }
  }
 
+
+ @Test void reconciliationWorkerLeaseFencesStaleWorkersAndSupportsRecovery(){
+  TenantId tenant=TenantId.generate();UUID runId=UUID.randomUUID();Instant now=Instant.now();
+  var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  ledger.start(tenant,new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
+    runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY,
+    "scheduler","lease-test",now)).await().indefinitely();
+  UUID firstToken=UUID.randomUUID();
+  var first=ledger.claimLease(tenant,runId,"worker-a",firstToken,now,now.plusSeconds(30)).await().indefinitely();
+  assertThat(first.fencingToken()).isEqualTo(firstToken);
+  assertThatThrownBy(()->ledger.claimLease(tenant,runId,"worker-b",UUID.randomUUID(),
+    now.plusSeconds(1),now.plusSeconds(31)).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  var page1=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,2,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "lease-page-1",null,"cursor-1",false,0,List.of(),now.plusSeconds(2));
+  assertThatThrownBy(()->ledger.commitPage(tenant,page1).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  assertThat(ledger.commitPage(tenant,firstToken,page1).await().indefinitely()).isEqualTo(3L);
+  var renewed=ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(3),now.plusSeconds(60))
+    .await().indefinitely();
+  assertThat(renewed.expiresAt()).isEqualTo(now.plusSeconds(60));
+  assertThat(renewed.revision()).isEqualTo(4L);
+  ledger.releaseLease(tenant,runId,firstToken,now.plusSeconds(4)).await().indefinitely();
+  UUID secondToken=UUID.randomUUID();
+  ledger.claimLease(tenant,runId,"worker-b",secondToken,now.plusSeconds(5),now.plusSeconds(45))
+    .await().indefinitely();
+  var page2=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    runId,6,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "lease-page-2","cursor-1","cursor-2",false,0,List.of(),now.plusSeconds(6));
+  assertThatThrownBy(()->ledger.commitPage(tenant,firstToken,page2).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  assertThat(ledger.commitPage(tenant,secondToken,page2).await().indefinitely()).isEqualTo(7L);
+  assertThatThrownBy(()->ledger.renewLease(tenant,runId,firstToken,now.plusSeconds(7),now.plusSeconds(70))
+    .await().indefinitely()).isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  assertThatThrownBy(()->ledger.finish(tenant,runId,7,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.CANCELLED,
+    null,now.plusSeconds(8)).await().indefinitely())
+    .isInstanceOf(PostgresApiProductRepository.OptimisticLockException.class);
+  ledger.finish(tenant,runId,7,
+    tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.CANCELLED,
+    null,now.plusSeconds(8),secondToken).await().indefinitely();
+ }
+
  @Test void reconciliationPageCommitAtomicallyPersistsEvidenceAndAdvancesCursor(){
   TenantId tenant=TenantId.generate();UUID runId=UUID.randomUUID();Instant observedAt=Instant.now();
   var ledger=new PostgresArtifactReconciliationLedger(transactions);

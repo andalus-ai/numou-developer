@@ -99,7 +99,28 @@ public interface ArtifactReconciliationLedger {
     Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId, FindingDisposition disposition,
                                       String actorReference, String reason, Instant occurredAt);
     /** Atomically advances only the selected source cursor and appends page evidence plus its receipt. */
+
+    record WorkerLease(UUID runId, String owner, UUID fencingToken, Instant expiresAt, long revision) {
+        public WorkerLease {
+            if (runId == null || owner == null || owner.isBlank() || owner.length() > 160
+                    || fencingToken == null || expiresAt == null || revision < 1) {
+                throw new IllegalArgumentException("Invalid reconciliation worker lease");
+            }
+        }
+    }
+
+    /** Claims an unleased or expired RUNNING run with a caller-generated fencing token. */
+    Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner, UUID fencingToken,
+                                Instant now, Instant expiresAt);
+    /** Renews only the currently active lease identified by its fencing token. */
+    Uni<WorkerLease> renewLease(TenantId tenant, UUID runId, UUID fencingToken,
+                                Instant now, Instant expiresAt);
+    /** Expires the matching lease without clearing its fencing token. */
+    Uni<Void> releaseLease(TenantId tenant, UUID runId, UUID fencingToken, Instant now);
     Uni<Long> commitPage(TenantId tenant, PageCommit page);
+    Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page);
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
                      String failureCode, Instant completedAt);
+    Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
+                     String failureCode, Instant completedAt, UUID fencingToken);
 }
