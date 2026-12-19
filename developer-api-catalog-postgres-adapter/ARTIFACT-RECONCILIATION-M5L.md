@@ -75,14 +75,14 @@ For FULL scans, `nextSource` alternates registry and storage pages using `last_p
 
 Migration V9 adds a lease owner, expiry and UUID fencing token to each reconciliation run. `claimLease` atomically claims an unleased or expired RUNNING run; a new claim must use a fresh token. `renewLease` and `releaseLease` are conditional on the current token, and an expired or replaced token cannot renew or commit another page. Release expires the lease while retaining the token so legacy unleased commits remain disabled after the first lease claim. Lease mutations advance the run revision to satisfy the database's monotonic revision trigger; callers must reload the run revision after claim/renew/release before preparing a new page.
 
-Leased workers must use the token-aware `commitPage` or `commitPreparedPage` overload. The fencing check and cursor/revision advancement happen in the same SQL update. An unleased commit is accepted only before a run has ever been claimed. Exact durable page-receipt replay is checked before lease fencing so a response-lost commit can be safely acknowledged even after lease expiry or takeover. Continue to persist the complete prepared page before committing; leases do not replace durable page payload storage.
+Leased workers must use the token-aware `commitPage` or `commitPreparedPage` overload and the token-aware `finish` overload for COMPLETED/PARTIAL/FAILED/CANCELLED transitions. The fencing check and cursor/revision advancement or terminal transition happen in the same SQL update. Lease expiry is evaluated with the database clock, not a caller-supplied observation timestamp. An unleased commit is accepted only before a run has ever been claimed. Exact durable page-receipt replay is checked before lease fencing so a response-lost commit can be safely acknowledged even after lease expiry or takeover. Continue to persist the complete prepared page before committing; leases do not replace durable page payload storage.
 
 The CI dependency bootstrap now uses `-Dmaven.test.skip=true` when installing checked-out upstream Security, Identity and Document contracts. The prior `-DskipTests` still ran `testCompile` and failed in an upstream Identity test (`PersonProfileTest`, String passed where boolean was expected), before Developer Platform compilation. The Developer Platform's own `mvn verify` remains test-enabled.
 
 ## Remaining work
 
 1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
-2. Add scheduling/lease ownership and operational retry policy around caller-held page tokens.
+2. Add scheduler integration and operational retry policy around caller-held page tokens.
 3. Extend Testcontainers coverage for concurrent source commits, exact replay after ambiguous commit, cursor resume, partial scans, RLS and operator resolution.
 
 The current work provides read-only registry and storage adapters plus ledger/comparison primitives. It is not yet an operational end-to-end reconciliation job.
