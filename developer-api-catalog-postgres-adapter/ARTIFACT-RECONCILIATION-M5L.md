@@ -71,6 +71,14 @@ Migration V8 adds explicit `registry_complete` and `storage_complete` flags plus
 
 For FULL scans, `nextSource` alternates registry and storage pages using `last_page_source`, while allowing a completed source to be skipped. A run is marked COMPLETED only when every source required by its scan mode is explicitly complete. `terminate` supports deliberate PARTIAL, FAILED and CANCELLED outcomes; PARTIAL is rejected unless at least one page has committed. Provider failures are surfaced to the caller rather than silently terminalizing a run, allowing an operator/scheduler to retry or explicitly end the run as PARTIAL.
 
+## M5l-i — worker leases and fencing
+
+Migration V9 adds a lease owner, expiry and UUID fencing token to each reconciliation run. `claimLease` atomically claims an unleased or expired RUNNING run; a new claim must use a fresh token. `renewLease` and `releaseLease` are conditional on the current token, and an expired or replaced token cannot renew or commit another page. Release expires the lease while retaining the token so legacy unleased commits remain disabled after the first lease claim. Lease mutations advance the run revision to satisfy the database's monotonic revision trigger; callers must reload the run revision after claim/renew/release before preparing a new page.
+
+Leased workers must use the token-aware `commitPage` or `commitPreparedPage` overload. The fencing check and cursor/revision advancement happen in the same SQL update. An unleased commit is accepted only before a run has ever been claimed. Exact durable page-receipt replay is checked before lease fencing so a response-lost commit can be safely acknowledged even after lease expiry or takeover. Continue to persist the complete prepared page before committing; leases do not replace durable page payload storage.
+
+The CI dependency bootstrap now uses `-Dmaven.test.skip=true` when installing checked-out upstream Security, Identity and Document contracts. The prior `-DskipTests` still ran `testCompile` and failed in an upstream Identity test (`PersonProfileTest`, String passed where boolean was expected), before Developer Platform compilation. The Developer Platform's own `mvn verify` remains test-enabled.
+
 ## Remaining work
 
 1. Add authenticated run/finding read APIs and attributable finding acknowledgement/resolution.
