@@ -90,17 +90,27 @@ public interface ArtifactReconciliationLedger {
     }
 
     /** Claims an unleased or expired RUNNING run with a caller-generated fencing token. */
-    Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner, UUID fencingToken,
-                                Instant now, Instant expiresAt);
+    default Uni<WorkerLease> claimLease(TenantId tenant, UUID runId, String owner, UUID fencingToken,
+                                        Instant now, Instant expiresAt) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Worker leases are not supported by this ledger"));
+    }
     /** Renews only the currently active lease identified by its fencing token. */
-    Uni<WorkerLease> renewLease(TenantId tenant, UUID runId, UUID fencingToken,
-                                Instant now, Instant expiresAt);
+    default Uni<WorkerLease> renewLease(TenantId tenant, UUID runId, UUID fencingToken,
+                                        Instant now, Instant expiresAt) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Worker leases are not supported by this ledger"));
+    }
     /** Expires the matching lease without clearing its fencing token. */
-    Uni<Void> releaseLease(TenantId tenant, UUID runId, UUID fencingToken, Instant now);
+    default Uni<Void> releaseLease(TenantId tenant, UUID runId, UUID fencingToken, Instant now) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Worker leases are not supported by this ledger"));
+    }
     Uni<Long> commitPage(TenantId tenant, PageCommit page);
-    Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page);
+    default Uni<Long> commitPage(TenantId tenant, UUID fencingToken, PageCommit page) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Fenced page commits are not supported by this ledger"));
+    }
     Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
                      String failureCode, Instant completedAt);
-    Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
-                     String failureCode, Instant completedAt, UUID fencingToken);
+    default Uni<Void> finish(TenantId tenant, UUID runId, long expectedRevision, RunState terminalState,
+                             String failureCode, Instant completedAt, UUID fencingToken) {
+        return Uni.createFrom().failure(new UnsupportedOperationException("Fenced terminal transitions are not supported by this ledger"));
+    }
 }
