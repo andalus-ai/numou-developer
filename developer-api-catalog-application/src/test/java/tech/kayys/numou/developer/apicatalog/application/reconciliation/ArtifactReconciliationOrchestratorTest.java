@@ -67,7 +67,7 @@ class ArtifactReconciliationOrchestratorTest {
         assertThat(result.sourceComplete()).isFalse();
         assertThat(result.runState()).isEqualTo(ArtifactReconciliationLedger.RunState.RUNNING);
         assertThat(ledger.lastCommit.findings()).hasSize(1);
-        assertThat(ledger.lastCommit.findings().getFirst().findingType())
+        assertThat(ledger.lastCommit.findings().iterator().next().findingType())
                 .isEqualTo(ArtifactReconciliationFinding.FindingType.OBJECT_MISSING);
         assertThat(storage.headCalls.get()).isEqualTo(1);
         assertThat(ledger.finishCalls.get()).isZero();
@@ -168,6 +168,20 @@ class ArtifactReconciliationOrchestratorTest {
         @Override public Uni<RunSnapshot> find(TenantId tenant, UUID runId) {
             return Uni.createFrom().item(snapshot);
         }
+
+        @Override public Uni<ArtifactReconciliationLedger.RunPage> listRuns(TenantId tenant, int page, int size) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
+        }
+        @Override public Uni<ArtifactReconciliationLedger.FindingPage> listFindings(TenantId tenant, UUID runId,
+                String resolutionState, int page, int size) {
+            return Uni.createFrom().failure(new UnsupportedOperationException("not used by this test"));
+        }
+        @Override public Uni<Void> updateFindingDisposition(TenantId tenant, UUID findingId,
+                ArtifactReconciliationLedger.FindingDisposition disposition, String actorReference,
+                String reason, Instant occurredAt) {
+            return Uni.createFrom().voidItem();
+        }
+
         @Override public Uni<Long> commitPage(TenantId tenant, PageCommit page) {
             String receiptKey = page.source() + ":" + page.idempotencyKey();
             Long prior = receipts.get(receiptKey);
