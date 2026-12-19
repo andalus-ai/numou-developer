@@ -169,6 +169,11 @@ public final class ArtifactReconciliationOrchestrator {
      */
     public Uni<RunSnapshot> completeIfReady(TenantId tenant, UUID runId,
                                              long expectedRevision, Instant completedAt) {
+        return completeIfReady(tenant, runId, expectedRevision, completedAt, null);
+    }
+
+    public Uni<RunSnapshot> completeIfReady(TenantId tenant, UUID runId,
+                                             long expectedRevision, Instant completedAt, UUID fencingToken) {
         return ledger.find(tenant, runId).flatMap(snapshot -> {
             if (snapshot.state() == RunState.COMPLETED && snapshot.completeForMode()) {
                 return Uni.createFrom().item(snapshot);
@@ -179,7 +184,7 @@ public final class ArtifactReconciliationOrchestrator {
             if (!snapshot.completeForMode()) {
                 return Uni.createFrom().failure(new IllegalStateException("Required reconciliation sources are not complete"));
             }
-            return ledger.finish(tenant, runId, expectedRevision, RunState.COMPLETED, null, completedAt)
+            return ledger.finish(tenant, runId, expectedRevision, RunState.COMPLETED, null, completedAt, fencingToken)
                     .flatMap(ignored -> ledger.find(tenant, runId));
         });
     }
@@ -187,6 +192,11 @@ public final class ArtifactReconciliationOrchestrator {
     /** Explicitly ends a non-complete run; partial requires at least one committed page. */
     public Uni<Void> terminate(TenantId tenant, UUID runId, long expectedRevision,
                                RunState terminalState, String failureCode, Instant completedAt) {
+        return terminate(tenant, runId, expectedRevision, terminalState, failureCode, completedAt, null);
+    }
+
+    public Uni<Void> terminate(TenantId tenant, UUID runId, long expectedRevision,
+                               RunState terminalState, String failureCode, Instant completedAt, UUID fencingToken) {
         if (terminalState != RunState.PARTIAL && terminalState != RunState.FAILED
                 && terminalState != RunState.CANCELLED) {
             return Uni.createFrom().failure(new IllegalArgumentException("Only PARTIAL, FAILED or CANCELLED termination is allowed"));
@@ -198,7 +208,7 @@ public final class ArtifactReconciliationOrchestrator {
             if (terminalState == RunState.PARTIAL && snapshot.pagesInspected() == 0) {
                 return Uni.createFrom().failure(new IllegalArgumentException("A PARTIAL run must contain committed page evidence"));
             }
-            return ledger.finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt);
+            return ledger.finish(tenant, runId, expectedRevision, terminalState, failureCode, completedAt, fencingToken);
         });
     }
 
