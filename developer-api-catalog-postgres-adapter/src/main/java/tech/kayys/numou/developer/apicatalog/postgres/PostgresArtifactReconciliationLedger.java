@@ -144,7 +144,9 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     UPDATE developer_api_artifact_reconciliation_runs
                        SET consecutive_failures=consecutive_failures+1,
                            last_failure_code=?, last_failure_at=?, next_attempt_at=?,
-                           state=CASE WHEN ? THEN 'PARTIAL' ELSE state END,
+                           state=CASE WHEN ? THEN
+                               CASE WHEN pages_inspected > 0 THEN 'PARTIAL' ELSE 'FAILED' END
+                               ELSE state END,
                            failure_code=CASE WHEN ? THEN ? ELSE failure_code END,
                            completed_at=CASE WHEN ? THEN ? ELSE completed_at END,
                            lease_owner=CASE WHEN ? THEN NULL ELSE lease_owner END,
