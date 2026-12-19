@@ -98,37 +98,53 @@ class PostgresApiProductRepositoryTest {
     .isEqualTo(tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunState.FAILED);
  }
 
- @Test void preparedReconciliationPageIsDurableAndConsumedOnlyByMatchingReceipt(){
+ @Test void preparedReconciliationPageIsDurableFencedAndConsumedOnlyByMatchingReceipt(){
   TenantId tenant=TenantId.generate();UUID runId=UUID.randomUUID();
   var ledger=new PostgresArtifactReconciliationLedger(transactions);
+  Instant now=Instant.now();
   var start=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.RunStart(
     runId,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.ScanMode.STORAGE_TO_REGISTRY,
-    "worker","prepared-page-test",NOW);
+    "worker","prepared-page-test",now);
   ledger.start(tenant,start).await().indefinitely();
+  UUID firstToken=UUID.randomUUID();
+  var firstLease=ledger.claimLease(tenant,runId,"prepared-worker",firstToken,now,now.plusMinutes(2))
+    .await().indefinitely();
   var page=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
-    runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "prepared-page-0001",null,"storage-cursor-1",false,0,List.of(),NOW);
+    runId,firstLease.revision(),tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "prepared-page-0001",null,"storage-cursor-1",false,0,List.of(),now);
   var store=new PostgresPreparedReconciliationPageStore(transactions,
     new ObjectMapper().registerModule(new JavaTimeModule()));
-  store.save(tenant,page).await().indefinitely();
+  store.save(tenant,firstToken,page).await().indefinitely();
   var pending=store.findPending(tenant,runId).await().indefinitely();
   assertThat(pending).isPresent();
   assertThat(pending.orElseThrow().idempotencyKey()).isEqualTo(page.idempotencyKey());
   assertThat(pending.orElseThrow().findings()).isEmpty();
   assertThat(store.findPending(TenantId.generate(),runId).await().indefinitely()).isEmpty();
 
-  ledger.commitPage(tenant,page).await().indefinitely();
-  assertThat(store.findPending(tenant,runId).await().indefinitely()).isEmpty();
-
   var altered=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
-    runId,1,tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
-    "prepared-page-0001",null,"different-cursor",false,0,List.of(),NOW);
-  assertThatThrownBy(()->store.save(tenant,altered).await().indefinitely())
+    runId,page.expectedRevision(),tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageSource.STORAGE,
+    "prepared-page-0001",null,"different-cursor",false,0,List.of(),now);
+  assertThatThrownBy(()->store.save(tenant,firstToken,altered).await().indefinitely())
     .isInstanceOf(IllegalArgumentException.class)
     .hasMessageContaining("different evidence");
+
+  ledger.releaseLease(tenant,runId,firstToken,now).await().indefinitely();
+  Instant takeoverAt=Instant.now();
+  UUID secondToken=UUID.randomUUID();
+  var secondLease=ledger.claimLease(tenant,runId,"prepared-worker-recovery",secondToken,
+    takeoverAt,takeoverAt.plusMinutes(2)).await().indefinitely();
+  assertThatThrownBy(()->store.save(tenant,firstToken,page).await().indefinitely())
+    .isInstanceOf(RuntimeException.class);
+  var recovered=store.findPending(tenant,runId).await().indefinitely().orElseThrow();
+  var rebased=new tech.kayys.numou.developer.apicatalog.application.port.ArtifactReconciliationLedger.PageCommit(
+    recovered.runId(),secondLease.revision(),recovered.source(),recovered.idempotencyKey(),
+    recovered.sourceCursor(),recovered.continuationCursor(),recovered.sourceComplete(),
+    recovered.objectsInspected(),recovered.findings(),recovered.observedAt());
+  ledger.commitPage(tenant,secondToken,rebased).await().indefinitely();
+  assertThat(store.findPending(tenant,runId).await().indefinitely()).isEmpty();
  }
 
- @Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
+@Test void reconciliationLedgerIsTenantIsolatedAndObservationsAreAppendOnly() throws Exception {
   TenantId tenant=TenantId.generate();
   UUID runId=UUID.randomUUID(),findingId=UUID.randomUUID(),observationId=UUID.randomUUID();
   String findingKey="a".repeat(64);
