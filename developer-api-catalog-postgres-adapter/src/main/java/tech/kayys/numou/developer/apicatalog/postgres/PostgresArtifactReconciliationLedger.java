@@ -95,13 +95,14 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     UPDATE developer_api_artifact_reconciliation_runs
                        SET lease_owner=?, lease_token=?, lease_expires_at=?, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
-                       AND (lease_token IS NULL OR (lease_expires_at <= ? AND lease_token <> ?))
+                       AND (lease_token IS NULL OR (lease_expires_at <= clock_timestamp() AND lease_token <> ?))
+                       AND ? > clock_timestamp()
                     RETURNING lease_owner, lease_token, lease_expires_at, revision
                     """)) {
                 statement.setString(1, owner); statement.setObject(2, fencingToken);
                 statement.setTimestamp(3, Timestamp.from(expiresAt)); statement.setObject(4, tenant.value());
-                statement.setObject(5, runId); statement.setTimestamp(6, Timestamp.from(now));
-                statement.setObject(7, fencingToken);
+                statement.setObject(5, runId); statement.setObject(6, fencingToken);
+                statement.setTimestamp(7, Timestamp.from(expiresAt));
                 try (ResultSet rows = statement.executeQuery()) {
                     if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
                             "Run is not RUNNING or is held by another active worker");
@@ -124,12 +125,13 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
                     UPDATE developer_api_artifact_reconciliation_runs
                        SET lease_expires_at=?, revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND state='RUNNING'
-                       AND lease_token=? AND lease_expires_at > ?
+                       AND lease_token=? AND lease_expires_at > clock_timestamp()
+                       AND ? > clock_timestamp()
                     RETURNING lease_owner, lease_token, lease_expires_at, revision
                     """)) {
                 statement.setTimestamp(1, Timestamp.from(expiresAt)); statement.setObject(2, tenant.value());
                 statement.setObject(3, runId); statement.setObject(4, fencingToken);
-                statement.setTimestamp(5, Timestamp.from(now));
+                statement.setTimestamp(5, Timestamp.from(expiresAt));
                 try (ResultSet rows = statement.executeQuery()) {
                     if (!rows.next()) throw new PostgresApiProductRepository.OptimisticLockException(
                             "Lease expired, was replaced, or run is terminal");
@@ -147,11 +149,11 @@ public final class PostgresArtifactReconciliationLedger implements ArtifactRecon
         return transactions.withTenant(tenant, connection -> {
             try (PreparedStatement statement = connection.prepareStatement("""
                     UPDATE developer_api_artifact_reconciliation_runs
-                       SET lease_expires_at=?, revision=revision+1
+                       SET lease_expires_at=clock_timestamp(), revision=revision+1
                      WHERE provider_tenant_id=? AND run_id=? AND lease_token=? AND state='RUNNING'
                     """)) {
-                statement.setTimestamp(1, Timestamp.from(now)); statement.setObject(2, tenant.value());
-                statement.setObject(3, runId); statement.setObject(4, fencingToken);
+                statement.setObject(1, tenant.value());
+                statement.setObject(2, runId); statement.setObject(3, fencingToken);
                 if (statement.executeUpdate() != 1) throw new PostgresApiProductRepository.OptimisticLockException(
                         "Lease is missing, replaced, or run is terminal");
                 return null;
