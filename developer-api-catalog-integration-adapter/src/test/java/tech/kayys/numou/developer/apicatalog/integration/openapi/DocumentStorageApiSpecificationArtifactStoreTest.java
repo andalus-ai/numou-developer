@@ -106,6 +106,7 @@ class DocumentStorageApiSpecificationArtifactStoreTest {
         @Override public Optional<StoredObjectMetadata> head(StorageKey requested) {
             return get(requested).map(StoredObject::metadata);
         }
+        @Override public tech.kayys.numou.documents.storage.spi.StorageInventoryPage inventory(tech.kayys.numou.documents.storage.spi.StorageInventoryRequest request) { return new tech.kayys.numou.documents.storage.spi.StorageInventoryPage(java.util.List.of(), null); }
         @Override public boolean delete(StorageKey requested) { return false; }
     }
 }

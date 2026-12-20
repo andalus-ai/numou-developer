@@ -62,6 +62,7 @@ class StoredOpenApiSpecificationValidatorTest {
    });
   }
   public Optional<StoredObjectMetadata> head(StorageKey key){return Optional.empty();}
+  public StorageInventoryPage inventory(StorageInventoryRequest request){return new StorageInventoryPage(List.of(),null);}
   public boolean delete(StorageKey key){return false;}
  }
 }

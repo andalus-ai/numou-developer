@@ -26,6 +26,7 @@
 - Use Java 21 and the shared Numou Framework Quarkus platform version. The framework parent currently manages Quarkus 4.0.2; do not add a competing local BOM/version override unless the shared framework migration requires it.
 - Keep pure domain/application modules framework-neutral.
 - Run the Developer Platform Maven reactor and PostgreSQL Testcontainers tests in CI. Do not report tests as passing unless the workflow confirms it.
+- For Mutiny callbacks returning generic empty optionals, use an explicit type witness (for example, `Optional.<PageCommit>empty()`) when the surrounding target type cannot be inferred by javac.
 
 ## M5l reconciliation implementation sequence
 - M5l-a: tenant-isolated run/finding/observation schema.
@@ -57,4 +58,10 @@
 - Classify permanent input/configuration and SQL integrity/auth/schema errors as terminal; use FAILED when no page evidence exists and PARTIAL after committed evidence. Transient provider/network/availability failures retry.
 - A failed fenced worker records retry state and expires its own lease atomically. A successful page clears consecutive failures; the next dispatch resumes from durable cursors or the prepared page.
 - A tenant dispatcher may run multiple independent tenant invocations, but each dispatchDue call is sequential and bounded. Do not use one global RLS-bypassing query to discover tenants.
-- Next: wire the host platform's tenant scheduler to dispatchDue, add lease/rate-limit observability and operator visibility for pending prepared pages and lease ownership.
+- M5l-l: expose a tenant-authorized operational snapshot through a read-only application port and REST endpoint. Counts include due/retrying runs, oldest due/retry timestamps, active/expired leases, pending prepared pages, PARTIAL and FAILED runs. Queries run under tenant RLS and explicit tenant predicates; snapshots and metric dimensions must not expose tenant identifiers, object keys, provider payloads, or credentials.
+- Operational snapshot is an operator read model, not a scheduler trigger or global metrics exporter. Host platform owns tenant enumeration, global concurrency, fairness and metric aggregation; it may poll each tenant endpoint through authorized context.
+- Keep observability bounded and aggregate-only. Do not add per-run/per-artifact metric labels or expose lease tokens/owners in broad tenant dashboards.
+- M5l-m: host-facing `TenantReconciliationDispatchCoordinator` accepts only caller-supplied tenant IDs plus dispatch closures resolved from trusted host execution contexts. It applies a process-local global concurrency cap, FIFO fairness across queued tenants, one queued/active invocation per tenant, a strict bounded pending queue with explicit backpressure, and stop-accepting/drain lifecycle. It must not enumerate tenants, create tenant contexts, own/shutdown host executors, or claim a cluster-wide concurrency guarantee. Hosts with multiple replicas must add shared/distributed admission control if they require a cluster-wide cap; database fencing leases remain authoritative for run ownership.
+- The coordinator's concurrency cap is process-local and counts active tenant dispatches, not provider requests or individual runs. `ArtifactReconciliationScheduler.dispatchDue` remains sequential and tenant-scoped; host quotas should control how frequently each authorized tenant is submitted. Never attach tenant IDs, run IDs, or worker owner values to metric labels.
+- During shutdown, call `stopAccepting`, await `drained`, then shut down host-owned executors/resources. Accepted queued work drains; new submissions fail. Do not cancel active work merely to stop the local dispatcher.
+- Keep duplicate tenant submissions rejected while a tenant is queued or active. Queue saturation must fail explicitly with `DispatchBackpressureException`; do not silently drop or accumulate unbounded work.
