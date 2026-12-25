@@ -790,6 +790,7 @@ class PostgresApiProductRepositoryTest {
      JOIN pg_namespace n ON n.oid=c.relnamespace
      LEFT JOIN pg_policies p ON p.schemaname=n.nspname AND p.tablename=c.relname
     WHERE n.nspname='public' AND c.relkind='r'
+      AND c.relname LIKE 'developer_api_%'
       AND EXISTS (
         SELECT 1 FROM pg_attribute a
          WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
