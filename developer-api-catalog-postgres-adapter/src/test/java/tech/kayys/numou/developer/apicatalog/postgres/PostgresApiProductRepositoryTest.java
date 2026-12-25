@@ -779,6 +779,50 @@ class PostgresApiProductRepositoryTest {
  private static ApiProduct product(TenantId tenant,String slug){return ApiProduct.create(ApiProductId.newId(),tenant.value(),"API "+slug,slug,"test catalog",NOW);}
  private static ApiVersion version(String v){return ApiVersion.draft(v,new ApiSpecification("3.1","rustfs://api-specs/orders.yaml","a".repeat(64)),Set.of(new ApiScope("orders.read","Read orders")));}
 
+
+ @Test void everyTenantOwnedApiCatalogTableEnforcesForcedRlsAndTenantContext() throws Exception {
+  Map<String,List<String>> policies=new TreeMap<>();
+  Map<String,Boolean> rlsEnabled=new TreeMap<>(),rlsForced=new TreeMap<>();
+  String sql="""
+   SELECT c.relname, c.relrowsecurity, c.relforcerowsecurity,
+          p.policyname, p.qual, p.with_check
+     FROM pg_class c
+     JOIN pg_namespace n ON n.oid=c.relnamespace
+     LEFT JOIN pg_policies p ON p.schemaname=n.nspname AND p.tablename=c.relname
+    WHERE n.nspname='public' AND c.relkind='r'
+      AND EXISTS (
+        SELECT 1 FROM pg_attribute a
+         WHERE a.attrelid=c.oid AND a.attnum>0 AND NOT a.attisdropped
+           AND a.attname IN ('provider_tenant_id','tenant_id')
+      )
+    ORDER BY c.relname, p.policyname
+   """;
+  try(Connection connection=owner.getConnection();
+      PreparedStatement statement=connection.prepareStatement(sql);
+      ResultSet rows=statement.executeQuery()) {
+   while(rows.next()) {
+    String table=rows.getString("relname");
+    rlsEnabled.put(table,rows.getBoolean("relrowsecurity"));
+    rlsForced.put(table,rows.getBoolean("relforcerowsecurity"));
+    String policy=rows.getString("policyname");
+    if(policy!=null) {
+     policies.computeIfAbsent(table,ignored->new ArrayList<>())
+       .add(String.valueOf(rows.getString("qual"))+" "+String.valueOf(rows.getString("with_check")));
+    }
+   }
+  }
+  assertThat(rlsEnabled).as("tenant-owned API Catalog tables discovered from PostgreSQL")
+    .isNotEmpty();
+  for(String table:rlsEnabled.keySet()) {
+   assertThat(rlsEnabled.get(table)).as(table+" must ENABLE ROW LEVEL SECURITY").isTrue();
+   assertThat(rlsForced.get(table)).as(table+" must FORCE ROW LEVEL SECURITY").isTrue();
+   assertThat(policies.getOrDefault(table,List.of()))
+     .as(table+" must have a policy bound to trusted transaction tenant context")
+     .isNotEmpty()
+     .allSatisfy(policy->assertThat(policy).contains("numou.tenant_id"));
+  }
+ }
+
  private static final class RoleDataSource implements DataSource{
   private final DataSource delegate;RoleDataSource(DataSource d){delegate=d;}
   public Connection getConnection()throws SQLException{Connection c=delegate.getConnection();try(Statement s=c.createStatement()){s.execute("SET ROLE api_catalog_runtime");return c;}catch(SQLException e){c.close();throw e;}}
